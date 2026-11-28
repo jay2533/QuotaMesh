@@ -282,6 +282,138 @@ static void TestStoreGarbageCollect() {
 	CHECK(s.Size() == 0);
 }
 
+// ---------------------------------------------------------------------------
+// Gossip messages and delta tracking
+// ---------------------------------------------------------------------------
+
+static void TestIdentityInt() {
+	char buf[4];
+	MarshalInt(buf, IDENTITY_PEER);
+	CHECK(buf[0] == 0 && buf[1] == 0 && buf[2] == 0 && buf[3] == 2);	// big-endian
+	CHECK(UnmarshalInt(buf) == IDENTITY_PEER);
+}
+
+static void TestGossipHeaderRoundTrip() {
+	GossipHeader a, b;
+	a.Set(3, 4, -1);
+	char buf[64];
+	CHECK(a.Size() == 12);
+	a.Marshal(buf);
+	b.Unmarshal(buf);
+	CHECK(b.GetSenderId() == 3 && b.GetNumSlots() == 4 && b.GetCount() == -1);
+}
+
+static void TestGossipMessageRoundTrip() {
+	// Window beyond 2^32 checks the 64-bit split; a slot >= 2^31 checks
+	// that uint32 values survive the trip through signed ints.
+	long long window = (5LL << 32) + 1795894921LL;
+	GCounter c(4);
+	c.Set(0, 7); c.Set(1, 0); c.Set(2, 4000000000u); c.Set(3, 1);
+	GossipMessage a(4), b(4);
+	a.Set(window, 999, c);
+	CHECK(a.Size() == 12 + 4 * 4);
+	std::vector<char> buf(a.Size());
+	a.Marshal(&buf[0]);
+	CHECK(buf[0] == 0 && buf[3] == 5);	// high half of window first, big-endian
+	b.Unmarshal(&buf[0]);
+	CHECK(b.GetWindowId() == window);
+	CHECK(b.GetUserId() == 999);
+	CHECK(b.GetCounter() == c);
+	CHECK(b.GetCounter().Get(2) == 4000000000u);
+}
+
+static void TestStoreTryAcquire() {
+	CrdtStore s(2);
+	for (int i = 0; i < 5; i++) CHECK(s.TryAcquire(1, 50, 0, 5));
+	CHECK(!s.TryAcquire(1, 50, 0, 5));		// at limit
+	CHECK(s.Get(1, 50).Get(0) == 5 && s.Get(1, 50).Get(1) == 0);	// rejects don't count
+
+	// A peer admitted 3: our view of the cluster-wide count is now 8.
+	GCounter remote(2); remote.Set(1, 3);
+	s.Merge(1, 50, remote);
+	CHECK(s.Value(1, 50) == 8);
+	CHECK(!s.TryAcquire(1, 50, 0, 8));		// 8 >= 8: rejected
+	CHECK(s.TryAcquire(1, 50, 0, 10));		// 8 < 10: allowed
+	CHECK(s.Value(1, 50) == 9);
+	CHECK(s.TryAcquire(1, 51, 0, 1));		// new window starts from 0
+}
+
+// Gateway A's store -> GossipMessages on the wire -> merged into B's store.
+static void TestMergeReceivedIntoStore() {
+	const int n = 3;
+	CrdtStore a(n), b(n);
+	for (int i = 0; i < 4; i++) a.Increment(10, 100, 0);	// A admitted 4 for user 10
+	a.Increment(11, 100, 0);
+	for (int i = 0; i < 2; i++) b.Increment(10, 100, 1);	// B admitted 2 for user 10
+
+	std::vector<CrdtStore::Delta> deltas;
+	a.ChangedSince(0, 99, deltas);
+	CHECK(deltas.size() == 2);
+
+	// Marshal into one buffer, as SendDeltas does, then unmarshal.
+	GossipMessage m(n);
+	std::vector<char> wire(deltas.size() * m.Size());
+	for (size_t i = 0; i < deltas.size(); i++) {
+		m.Set(deltas[i].window, deltas[i].user, deltas[i].counter);
+		m.Marshal(&wire[i * m.Size()]);
+	}
+	int changed = 0;
+	for (size_t i = 0; i < deltas.size(); i++) {
+		GossipMessage r(n);
+		r.Unmarshal(&wire[i * r.Size()]);
+		if (b.Merge(r.GetUserId(), r.GetWindowId(), r.GetCounter())) changed++;
+	}
+	CHECK(changed == 2);
+	CHECK(b.Value(10, 100) == 6);			// 4 from A + 2 of its own
+	CHECK(b.Get(10, 100).Get(0) == 4 && b.Get(10, 100).Get(1) == 2);
+	CHECK(b.Value(11, 100) == 1);
+
+	// Delivering the same batch again changes nothing (idempotent).
+	uint64_t v = b.Version();
+	for (size_t i = 0; i < deltas.size(); i++) {
+		GossipMessage r(n);
+		r.Unmarshal(&wire[i * r.Size()]);
+		CHECK(!b.Merge(r.GetUserId(), r.GetWindowId(), r.GetCounter()));
+	}
+	CHECK(b.Version() == v);
+}
+
+static void TestDeltaOnlyChangedUsers() {
+	CrdtStore s(2);
+	for (int u = 1; u <= 3; u++) s.Increment(u, 100, 0);
+
+	std::vector<CrdtStore::Delta> d;
+	uint64_t wm = s.ChangedSince(0, 99, d);	// first exchange: everything
+	CHECK(d.size() == 3);
+
+	CHECK(s.ChangedSince(wm, 99, d) == wm);	// nothing changed: empty delta
+	CHECK(d.empty());
+
+	s.Increment(2, 100, 0);					// only user 2 changes
+	wm = s.ChangedSince(wm, 99, d);
+	CHECK(d.size() == 1);
+	if (d.size() == 1) {
+		CHECK(d[0].user == 2 && d[0].window == 100 && d[0].counter.Get(0) == 2);
+	}
+
+	// A merge that adds nothing new is not a change...
+	GCounter stale(2); stale.Set(0, 1);
+	CHECK(!s.Merge(3, 100, stale));
+	s.ChangedSince(wm, 99, d);
+	CHECK(d.empty());
+	// ...but one that does is, so it gets forwarded to other peers.
+	GCounter fresh(2); fresh.Set(1, 5);
+	CHECK(s.Merge(3, 100, fresh));
+	wm = s.ChangedSince(wm, 99, d);
+	CHECK(d.size() == 1 && d[0].user == 3 && d[0].counter.Value() == 6);
+
+	// Only the requested windows are sent.
+	s.Increment(1, 98, 0);					// old window
+	s.Increment(1, 101, 0);					// newer window
+	s.ChangedSince(wm, 100, d);
+	CHECK(d.size() == 1 && d[0].window == 101);
+}
+
 int main() {
 	TestCheckRequestRoundTrip();
 	TestCheckResponseRoundTrip();
@@ -299,6 +431,12 @@ int main() {
 	TestGCounterRandomOrders();
 	TestStoreIncrementAndMerge();
 	TestStoreGarbageCollect();
+	TestIdentityInt();
+	TestGossipHeaderRoundTrip();
+	TestGossipMessageRoundTrip();
+	TestStoreTryAcquire();
+	TestMergeReceivedIntoStore();
+	TestDeltaOnlyChangedUsers();
 
 	if (failures == 0) {
 		std::cout << "ALL TESTS PASSED" << std::endl;

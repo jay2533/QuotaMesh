@@ -9,7 +9,7 @@
 
 #include "Config.h"
 
-static bool ResolveIPv4(const std::string &host, std::string &ip) {
+bool ResolveIPv4(const std::string &host, std::string &ip) {
 	struct addrinfo hints, *res = NULL;
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_INET;

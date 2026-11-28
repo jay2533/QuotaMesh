@@ -36,7 +36,7 @@ A gossip-based distributed rate limiter (CS 6650 course project).
 - Every component writes CSV with columns: `timestamp,node,user,decision,latency_us`.
 
 ## Build
-- Single `Makefile`. Required targets: `gateway`, `central`, `loadgen`, `tests`.
+- Single `Makefile`. Required targets: `gateway`, `central`, `loadgen`, `tests` (plus tools `ctl`, `skew`).
 - Flags: `-std=c++11 -O2 -Wall`, link with `-pthread`.
 
 ## Code style

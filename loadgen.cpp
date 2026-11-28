@@ -7,7 +7,9 @@
 //             random gateway.
 //   skewed  - user 0 sends 3 * limit req/s spread round-robin over all
 //             gateways; every other user behaves as in "uniform".
-//             [limit] defaults to 100 and must match the gateways' limit.
+//   hot     - user 0 sends 3 * limit req/s, all to the FIRST gateway in the
+//             config; every other user behaves as in "uniform".
+//   [limit] defaults to 100 and must match the gateways' limit.
 //
 // Design:
 //   - A fixed pool of worker threads (at most kMaxWorkers). Users are assigned
@@ -55,6 +57,7 @@ struct Worker {
 	std::vector<int> users;		// users this worker sends for
 	double rate_per_user;		// req/s for each of those users
 	bool round_robin;			// true: cycle gateways; false: random gateway
+	int fixed_gateway;			// >= 0: always this gateway index (overrides the above)
 	std::vector<Record> records;
 };
 
@@ -74,6 +77,13 @@ static void RunWorker(Worker *w, const std::vector<NodeInfo> *gateways,
 			exit(1);
 		}
 		socks[g]->NagleOn(false);
+		// Tell the gateway this is a client connection (peers send 2).
+		char id_buf[8];
+		MarshalInt(id_buf, IDENTITY_CLIENT);
+		if (!socks[g]->Send(id_buf, IntSize())) {
+			std::cerr << "ERROR: cannot talk to gateway " << gw[g].id << std::endl;
+			exit(1);
+		}
 	}
 	std::vector<bool> alive(num_gw, true);
 
@@ -98,7 +108,10 @@ static void RunWorker(Worker *w, const std::vector<NodeInfo> *gateways,
 		}
 
 		int user = w->users[n % k];
-		int g = w->round_robin ? (int) (n % num_gw) : pick_gw(rng);
+		int g;
+		if (w->fixed_gateway >= 0) g = w->fixed_gateway;
+		else if (w->round_robin) g = (int) (n % num_gw);
+		else g = pick_gw(rng);
 
 		Record r;
 		r.timestamp_ms = WallMs();
@@ -131,7 +144,7 @@ int main(int argc, char *argv[]) {
 	if (argc != 7 && argc != 8) {
 		std::cerr << "usage: " << argv[0] << " <config_file> <num_users> <rate_per_user>"
 			" <duration_sec> <pattern> <out_csv> [limit]" << std::endl;
-		std::cerr << "  pattern: uniform | skewed   (limit used by skewed, default 100)" << std::endl;
+		std::cerr << "  pattern: uniform | skewed | hot   (limit used by skewed/hot, default 100)" << std::endl;
 		return 1;
 	}
 	std::string config_file = argv[1];
@@ -146,7 +159,7 @@ int main(int argc, char *argv[]) {
 		std::cerr << "ERROR: num_users, rate_per_user, duration_sec, limit must be > 0" << std::endl;
 		return 1;
 	}
-	if (pattern != "uniform" && pattern != "skewed") {
+	if (pattern != "uniform" && pattern != "skewed" && pattern != "hot") {
 		std::cerr << "ERROR: unknown pattern '" << pattern << "'" << std::endl;
 		return 1;
 	}
@@ -162,11 +175,13 @@ int main(int argc, char *argv[]) {
 	// Build the workers.
 	std::vector<Worker> workers;
 	int first_normal_user = 0;
-	if (pattern == "skewed") {
+	bool has_hot_user = (pattern == "skewed" || pattern == "hot");
+	if (has_hot_user) {
 		Worker hot;
 		hot.users.push_back(0);
 		hot.rate_per_user = 3.0 * limit;
-		hot.round_robin = true;	// "spread across all gateways"
+		hot.round_robin = true;		// skewed: spread across all gateways
+		hot.fixed_gateway = (pattern == "hot") ? 0 : -1;	// hot: first gateway only
 		workers.push_back(hot);
 		first_normal_user = 1;
 	}
@@ -176,10 +191,11 @@ int main(int argc, char *argv[]) {
 		Worker w;
 		w.rate_per_user = rate;
 		w.round_robin = false;
+		w.fixed_gateway = -1;
 		workers.push_back(w);
 	}
 	for (int u = first_normal_user; u < num_users; u++) {
-		int slot = (pattern == "skewed" ? 1 : 0) + (u - first_normal_user) % normal_workers;
+		int slot = (has_hot_user ? 1 : 0) + (u - first_normal_user) % normal_workers;
 		workers[slot].users.push_back(u);
 	}
 	for (size_t i = 0; i < workers.size(); i++) {
@@ -225,7 +241,7 @@ int main(int argc, char *argv[]) {
 		else errors++;
 	}
 
-	double target = rate * num_normal + (pattern == "skewed" ? 3.0 * limit : 0.0);
+	double target = rate * num_normal + (has_hot_user ? 3.0 * limit : 0.0);
 	std::cout << "sent " << all.size() << " requests (" << all.size() / (double) duration
 		<< " req/s, target " << target << ")" << std::endl;
 	std::cout << "allowed " << allowed << ", rejected " << rejected

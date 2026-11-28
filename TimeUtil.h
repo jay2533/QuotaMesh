@@ -10,6 +10,11 @@ inline long long WallMs() {
 		std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+inline long long WallUs() {
+	return std::chrono::duration_cast<std::chrono::microseconds>(
+		std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
 // The fixed 1-second window that "now" falls in: floor(wall seconds).
 inline long long CurrentWindow() {
 	return WallMs() / 1000;

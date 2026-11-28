@@ -11,7 +11,9 @@ public:
 	ClientSocket() {}
 	~ClientSocket() {}
 
-	int Init(std::string ip, int port);
+	// timeout_ms > 0: give up on connect() after that long, and make later
+	// Sends fail instead of blocking forever (SO_SNDTIMEO covers both on Linux).
+	int Init(std::string ip, int port, int timeout_ms = 0);
 };
 
 

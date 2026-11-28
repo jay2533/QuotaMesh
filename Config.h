@@ -27,6 +27,9 @@ std::vector<NodeInfo> GatewayNodes(const std::vector<NodeInfo> &nodes);
 // Index into nodes of the central entry, or -1 if there is none.
 int FindCentral(const std::vector<NodeInfo> &nodes);
 
+// Resolve a hostname (or dotted IP) to a dotted IPv4 string.
+bool ResolveIPv4(const std::string &host, std::string &ip);
+
 // Returns the index of the node with this id in nodes, or -1.
 int FindNode(const std::vector<NodeInfo> &nodes, int id);
 

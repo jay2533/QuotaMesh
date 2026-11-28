@@ -1,30 +1,47 @@
 // QuotaMesh gateway node.
 //
 //   ./gateway <config_file> <my_id> <mode> <limit> [log_csv]
-//
-// Listens on the port given for <my_id> in the config. Each client connection
-// gets its own thread (same model as PA3). A client sends CheckRequest
-// messages back-to-back on one connection and gets one CheckResponse each.
+//             [--gossip-ms T] [--trace-user U] [--trace-csv PATH]
 //
 // Modes:
 //   local   - each gateway enforces limit / N on its own (N = gateways in config)
 //   central - every check is forwarded to the central server, which decides
-//   gossip  - (later step)
+//   gossip  - each gateway decides from its own CRDT store (no network call on
+//             the request path); a background agent gossips counters to peers
+//             every T ms (default 50)
 //
-// If log_csv is given, every decision is buffered in memory and written to
-// that file on Ctrl-C / SIGTERM.
+// Ports:
+//   <port>        clients AND peer gateways. The first int on a connection
+//                 says which: 1 = client (CheckRequests follow), 2 = peer
+//                 gateway (gossip follows). Same idea as PA3's identity message.
+//   <port> + 100  control port, one text command per connection:
+//                   drop <peer_id> | undrop <peer_id> | delay <peer_id> <ms>
+//                   status | time
+//                 (use ./ctl, or e.g. `echo status | nc host port`)
+//
+// Logging (all buffered in memory, written on Ctrl-C / SIGTERM):
+//   log_csv       one row per decision: timestamp_ms,node_id,user_id,allowed,latency_us
+//   --trace-user  every 10 ms, this node's value() for that user in the current
+//                 window: timestamp_ms,node_id,window_id,value
+//                 (file: --trace-csv, default trace_<my_id>.csv; gossip mode only)
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "ClientSocket.h"
 #include "Config.h"
+#include "CrdtStore.h"
 #include "DecisionLog.h"
+#include "Gossip.h"
 #include "LocalLimiter.h"
 #include "Messages.h"
 #include "ServerSocket.h"
@@ -42,17 +59,30 @@ static const int kCentralTimeoutMs = 1000;
 // server costs one fast rejection per request, not one connect() per request.
 static const long long kReconnectBackoffUs = 1000000;
 
-// Settings shared (read-only) by all connection threads.
+static const int kControlPortOffset = 100;
+static const int kTraceIntervalMs = 10;
+
+// Settings and shared state for all threads. Set up in main, then read-only
+// (the objects it points to do their own locking).
 struct Gateway {
+	int my_id;
+	int my_index;			// position among gateways = my G-Counter slot
 	std::string mode;
+	int limit;
 	LocalLimiter *limiter;	// local mode
 	NodeInfo central;		// central mode
+	CrdtStore *store;		// gossip mode
+	GossipAgent *agent;		// gossip mode
 	DecisionLog *log;		// NULL if not logging
 };
 
 static std::atomic<long long> g_allowed(0);
 static std::atomic<long long> g_rejected(0);
 static std::atomic<long long> g_errors(0);
+
+// ---------------------------------------------------------------------------
+// Central mode
+// ---------------------------------------------------------------------------
 
 // One persistent connection from one gateway thread to the central server.
 // Each client-connection thread owns one, so no locking is needed and
@@ -65,7 +95,7 @@ private:
 
 	bool Connect() {
 		std::unique_ptr<ClientSocket> s(new ClientSocket());
-		if (!s->Init(server_.ip, server_.port)) return false;
+		if (!s->Init(server_.ip, server_.port, kCentralTimeoutMs)) return false;
 		s->NagleOn(false);
 		s->SetRecvTimeout(kCentralTimeoutMs);
 		sock_ = std::move(s);
@@ -103,6 +133,10 @@ public:
 	}
 };
 
+// ---------------------------------------------------------------------------
+// Client connections
+// ---------------------------------------------------------------------------
+
 static void ServeClient(std::unique_ptr<ServerSocket> sock, const Gateway *gw) {
 	CheckRequest req;
 	CheckResponse resp;
@@ -119,8 +153,14 @@ static void ServeClient(std::unique_ptr<ServerSocket> sock, const Gateway *gw) {
 		req.Unmarshal(in_buf);
 
 		int decision;
-		if (link) {
+		if (gw->mode == "central") {
 			decision = link->Check(req.GetUserId(), req.GetRequestId());
+		} else if (gw->mode == "gossip") {
+			// Purely local: my (possibly slightly stale) view of the cluster-
+			// wide count. Gossip updates the view in the background.
+			bool ok = gw->store->TryAcquire(req.GetUserId(), ts / 1000,
+				gw->my_index, (uint64_t) gw->limit);
+			decision = ok ? kAllowed : kRejected;
 		} else {
 			decision = gw->limiter->TryAcquire(req.GetUserId()) ? kAllowed : kRejected;
 		}
@@ -138,34 +178,177 @@ static void ServeClient(std::unique_ptr<ServerSocket> sock, const Gateway *gw) {
 	}
 }
 
-int main(int argc, char *argv[]) {
-	if (argc != 5 && argc != 6) {
-		std::cerr << "usage: " << argv[0] << " <config_file> <my_id> <mode> <limit> [log_csv]" << std::endl;
-		std::cerr << "  mode: local | central | gossip" << std::endl;
-		return 1;
+// Every connection starts with an identity int: client or peer gateway.
+static void HandleConnection(std::unique_ptr<ServerSocket> sock, const Gateway *gw) {
+	char buf[8];
+	if (!sock->Recv(buf, IntSize())) return;
+	int identity = UnmarshalInt(buf);
+	if (identity == IDENTITY_CLIENT) {
+		ServeClient(std::move(sock), gw);
+	} else if (identity == IDENTITY_PEER && gw->agent) {
+		gw->agent->ServePeer(std::move(sock));
 	}
+	// Anything else (or a peer while not in gossip mode): just close.
+}
+
+// ---------------------------------------------------------------------------
+// Control port
+// ---------------------------------------------------------------------------
+
+static std::string HandleCommand(const std::string &line, const Gateway *gw) {
+	std::istringstream ss(line);
+	std::string cmd;
+	ss >> cmd;
+
+	if (cmd == "time") {
+		std::ostringstream out;
+		out << WallUs() << "\n";
+		return out.str();
+	}
+	if (cmd == "status") {
+		std::ostringstream out;
+		out << "node " << gw->my_id << " mode=" << gw->mode << " limit=" << gw->limit
+			<< " allowed=" << g_allowed << " rejected=" << g_rejected
+			<< " errors=" << g_errors << "\n";
+		if (gw->agent) out << gw->agent->Status();
+		return out.str();
+	}
+	if (cmd == "drop" || cmd == "undrop" || cmd == "delay") {
+		if (!gw->agent) return "error: fault injection only applies to gossip mode\n";
+		int peer = -1, ms = 0;
+		if (!(ss >> peer)) return "error: usage: " + cmd + " <peer_id>" +
+			(cmd == "delay" ? " <ms>" : "") + "\n";
+		bool ok;
+		std::ostringstream out;
+		if (cmd == "delay") {
+			if (!(ss >> ms)) return "error: usage: delay <peer_id> <ms>\n";
+			ok = gw->agent->SetDelay(peer, ms);
+			out << "ok: delay to peer " << peer << " = " << ms << " ms\n";
+		} else {
+			ok = gw->agent->SetDrop(peer, cmd == "drop");
+			out << "ok: " << (cmd == "drop" ? "dropping" : "not dropping")
+				<< " gossip to/from peer " << peer << "\n";
+		}
+		if (!ok) return "error: no such peer (or bad value)\n";
+		std::cout << "control: " << line << std::endl;
+		return out.str();
+	}
+	return "error: unknown command '" + line + "' (drop|undrop|delay|status|time)\n";
+}
+
+static void RunControlServer(ServerSocket *server, const Gateway *gw) {
+	while (true) {
+		std::unique_ptr<ServerSocket> c = server->Accept();
+		if (!c) continue;
+		// Commands are tiny; handle them inline. The timeout stops a silent
+		// client from blocking the control port forever.
+		c->SetRecvTimeout(1000);
+		std::string line;
+		char ch;
+		while (line.size() < 256 && c->Recv(&ch, 1) && ch != '\n') {
+			if (ch != '\r') line += ch;
+		}
+		std::string reply = HandleCommand(line, gw);
+		c->Send(&reply[0], (int) reply.size());
+		// ~ServerSocket closes the connection; the client reads until EOF.
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Convergence trace
+// ---------------------------------------------------------------------------
+
+struct TraceEntry {
+	long long timestamp_ms;
+	long long window;
+	uint64_t value;
+};
+
+static std::mutex g_trace_mtx;
+static std::vector<TraceEntry> g_trace;
+
+static void RunTrace(const Gateway *gw, int user) {
+	long long next = MonoUs();
+	while (true) {
+		next += kTraceIntervalMs * 1000;
+		long long now = MonoUs();
+		if (next > now) std::this_thread::sleep_for(std::chrono::microseconds(next - now));
+		TraceEntry e;
+		e.timestamp_ms = WallMs();
+		e.window = e.timestamp_ms / 1000;
+		e.value = gw->store->Value(user, e.window);
+		std::lock_guard<std::mutex> lock(g_trace_mtx);
+		g_trace.push_back(e);
+	}
+}
+
+static void WriteTrace(const std::string &path, int node_id) {
+	std::lock_guard<std::mutex> lock(g_trace_mtx);
+	std::ofstream out(path.c_str());
+	if (!out) {
+		std::cerr << "ERROR: cannot write " << path << std::endl;
+		return;
+	}
+	out << "timestamp_ms,node_id,window_id,value\n";
+	for (size_t i = 0; i < g_trace.size(); i++) {
+		out << g_trace[i].timestamp_ms << ',' << node_id << ','
+			<< g_trace[i].window << ',' << g_trace[i].value << '\n';
+	}
+	std::cout << "wrote " << g_trace.size() << " trace rows to " << path << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// main
+// ---------------------------------------------------------------------------
+
+static void Usage(const char *prog) {
+	std::cerr << "usage: " << prog << " <config_file> <my_id> <mode> <limit> [log_csv]\n"
+		"         [--gossip-ms T] [--trace-user U] [--trace-csv PATH]\n"
+		"  mode: local | central | gossip" << std::endl;
+}
+
+int main(int argc, char *argv[]) {
+	if (argc < 5) { Usage(argv[0]); return 1; }
 	std::string config_file = argv[1];
 	int my_id = atoi(argv[2]);
 	std::string mode = argv[3];
 	int limit = atoi(argv[4]);
-	std::string log_path = (argc == 6) ? argv[5] : "";
+	std::string log_path;
+	int gossip_ms = 50;
+	int trace_user = -1;
+	std::string trace_path;
+
+	for (int i = 5; i < argc; i++) {
+		std::string a = argv[i];
+		if (a == "--gossip-ms" && i + 1 < argc) gossip_ms = atoi(argv[++i]);
+		else if (a == "--trace-user" && i + 1 < argc) trace_user = atoi(argv[++i]);
+		else if (a == "--trace-csv" && i + 1 < argc) trace_path = argv[++i];
+		else if (a.compare(0, 2, "--") != 0 && log_path.empty()) log_path = a;
+		else { std::cerr << "ERROR: bad argument '" << a << "'" << std::endl; Usage(argv[0]); return 1; }
+	}
 
 	std::vector<NodeInfo> nodes;
 	if (!LoadConfig(config_file, nodes)) return 1;
-	int me = FindNode(nodes, my_id);
-	if (me < 0 || nodes[me].role != "gateway") {
+	std::vector<NodeInfo> gateways = GatewayNodes(nodes);
+	int me = FindNode(gateways, my_id);
+	if (me < 0) {
 		std::cerr << "ERROR: id " << my_id << " is not a gateway in " << config_file << std::endl;
 		return 1;
 	}
-	if (limit <= 0) {
-		std::cerr << "ERROR: limit must be > 0" << std::endl;
+	if (limit <= 0 || gossip_ms <= 0) {
+		std::cerr << "ERROR: limit and --gossip-ms must be > 0" << std::endl;
 		return 1;
 	}
 
-	int n = (int) GatewayNodes(nodes).size();
+	int n = (int) gateways.size();
 	Gateway gw;
+	gw.my_id = my_id;
+	gw.my_index = me;
 	gw.mode = mode;
+	gw.limit = limit;
 	gw.limiter = NULL;
+	gw.store = NULL;
+	gw.agent = NULL;
 	gw.log = log_path.empty() ? NULL : new DecisionLog(my_id);
 
 	if (mode == "local") {
@@ -185,40 +368,64 @@ int main(int argc, char *argv[]) {
 		}
 		gw.central = nodes[c];
 		// The central server enforces the limit; ours is informational only.
+	} else if (mode == "gossip") {
+		gw.store = new CrdtStore(n);
+		gw.agent = new GossipAgent(gw.store, gateways, me, gossip_ms);
 	} else {
-		std::cerr << "ERROR: mode '" << mode << "' not implemented yet" << std::endl;
+		std::cerr << "ERROR: unknown mode '" << mode << "'" << std::endl;
 		return 1;
+	}
+	if (trace_user >= 0 && mode != "gossip") {
+		std::cerr << "WARNING: --trace-user only works in gossip mode; ignored" << std::endl;
+		trace_user = -1;
+	}
+	if (trace_user >= 0 && trace_path.empty()) {
+		std::ostringstream p;
+		p << "trace_" << my_id << ".csv";
+		trace_path = p.str();
 	}
 
 	// Before creating any thread (see Shutdown.h).
-	DecisionLog *log = gw.log;
-	InstallShutdownHandler([log, log_path, my_id]() {
-		std::cout << "gateway " << my_id << ": allowed " << g_allowed << ", rejected "
+	Gateway *gwp = &gw;
+	InstallShutdownHandler([gwp, log_path, trace_user, trace_path]() {
+		std::cout << "gateway " << gwp->my_id << ": allowed " << g_allowed << ", rejected "
 			<< g_rejected << ", errors " << g_errors << std::endl;
-		if (log && log->WriteCsv(log_path)) {
-			std::cout << "wrote " << log->Size() << " decisions to " << log_path << std::endl;
+		if (gwp->agent) std::cout << gwp->agent->Summary() << std::endl;
+		if (gwp->log && gwp->log->WriteCsv(log_path)) {
+			std::cout << "wrote " << gwp->log->Size() << " decisions to " << log_path << std::endl;
 		}
+		if (trace_user >= 0) WriteTrace(trace_path, gwp->my_id);
 	});
 
 	ServerSocket server;
-	if (!server.Init(nodes[me].port)) return 1;
+	if (!server.Init(gateways[me].port)) return 1;
 	// Turn off Nagle: our messages are tiny request/response pairs, and
 	// Nagle + delayed ACK can add tens of ms per request. Accepted sockets
 	// inherit this setting (see ServerSocket::Accept).
 	server.NagleOn(false);
 
-	std::cout << "gateway " << my_id << " listening on port " << nodes[me].port
-		<< " mode=" << mode << " N=" << n << " limit=" << limit;
+	ServerSocket control;
+	int control_port = gateways[me].port + kControlPortOffset;
+	if (!control.Init(control_port)) return 1;
+	std::thread(RunControlServer, &control, &gw).detach();
+
+	if (gw.agent) gw.agent->Start();
+	if (trace_user >= 0) std::thread(RunTrace, &gw, trace_user).detach();
+
+	std::cout << "gateway " << my_id << " listening on port " << gateways[me].port
+		<< " (control " << control_port << ") mode=" << mode << " N=" << n << " limit=" << limit;
 	if (gw.limiter) std::cout << " local_limit=" << gw.limiter->GetLimit();
 	if (mode == "central") std::cout << " central=" << gw.central.host << ":" << gw.central.port;
+	if (mode == "gossip") std::cout << " gossip_ms=" << gossip_ms;
 	if (gw.log) std::cout << " log=" << log_path;
+	if (trace_user >= 0) std::cout << " trace_user=" << trace_user << " trace=" << trace_path;
 	std::cout << std::endl;
 
 	while (true) {
 		std::unique_ptr<ServerSocket> client = server.Accept();
 		if (!client) continue;
-		std::thread t(ServeClient, std::move(client), &gw);
-		t.detach();	// the thread owns the socket and exits when the client leaves
+		std::thread t(HandleConnection, std::move(client), &gw);
+		t.detach();	// the thread owns the socket and exits when the other side leaves
 	}
 	return 0;
 }

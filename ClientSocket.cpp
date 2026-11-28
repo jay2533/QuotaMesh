@@ -8,7 +8,7 @@
 
 #include "ClientSocket.h"
 
-int ClientSocket::Init(std::string ip, int port) {
+int ClientSocket::Init(std::string ip, int port, int timeout_ms) {
 	if (is_initialized_) {
 		return 0;
 	}

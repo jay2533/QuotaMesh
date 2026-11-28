@@ -1,5 +1,6 @@
 #include <cstring>
 #include <iostream>
+#include <vector>
 #include <arpa/inet.h>
 #include "Messages.h"
 
@@ -151,4 +152,56 @@ void CheckResponse::Unmarshal(char *buffer) {
 bool CheckResponse::IsValid() { return request_id != -1; }
 void CheckResponse::Print() {
 	std::cout << "req " << request_id << " allowed " << allowed << std::endl;
+}
+
+// ---------------------------------------------------------------------------
+// Connection identification
+// ---------------------------------------------------------------------------
+
+int IntSize() { return sizeof(int); }
+void MarshalInt(char *buffer, int value) { PutInts(buffer, &value, 1); }
+int UnmarshalInt(const char *buffer) { int v; GetInts(buffer, &v, 1); return v; }
+
+// ---------------------------------------------------------------------------
+// Gossip
+// ---------------------------------------------------------------------------
+
+GossipHeader::GossipHeader() : sender_id(-1), num_slots(0), count(0) {}
+void GossipHeader::Set(int sender, int slots, int cnt) {
+	sender_id = sender; num_slots = slots; count = cnt;
+}
+int GossipHeader::GetSenderId() { return sender_id; }
+int GossipHeader::GetNumSlots() { return num_slots; }
+int GossipHeader::GetCount() { return count; }
+int GossipHeader::Size() { return 3 * sizeof(int); }
+void GossipHeader::Marshal(char *buffer) {
+	int v[3] = {sender_id, num_slots, count};
+	PutInts(buffer, v, 3);
+}
+void GossipHeader::Unmarshal(char *buffer) {
+	int v[3]; GetInts(buffer, v, 3);
+	sender_id = v[0]; num_slots = v[1]; count = v[2];
+}
+
+void GossipMessage::Set(long long window, int user, const GCounter &c) {
+	window_id = window; user_id = user; counter = c;
+}
+int GossipMessage::Size() { return (3 + counter.Size()) * sizeof(int); }
+void GossipMessage::Marshal(char *buffer) {
+	int n = counter.Size();
+	std::vector<int> v(3 + n);
+	v[0] = (int) (uint32_t) ((unsigned long long) window_id >> 32);	// high half
+	v[1] = (int) (uint32_t) ((unsigned long long) window_id & 0xffffffffULL);	// low half
+	v[2] = user_id;
+	for (int i = 0; i < n; i++) v[3 + i] = (int) counter.Get(i);
+	PutInts(buffer, &v[0], 3 + n);
+}
+void GossipMessage::Unmarshal(char *buffer) {
+	int n = counter.Size();
+	std::vector<int> v(3 + n);
+	GetInts(buffer, &v[0], 3 + n);
+	window_id = (long long) (((unsigned long long) (uint32_t) v[0] << 32)
+		| (unsigned long long) (uint32_t) v[1]);
+	user_id = v[2];
+	for (int i = 0; i < n; i++) counter.Set(i, (uint32_t) v[3 + i]);
 }
