@@ -1,0 +1,7 @@
+*.o
+gateway
+loadgen
+central
+tests
+*.csv
+results/
