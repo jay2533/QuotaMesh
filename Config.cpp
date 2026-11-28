@@ -1,0 +1,69 @@
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
+#include <string.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+
+#include "Config.h"
+
+static bool ResolveIPv4(const std::string &host, std::string &ip) {
+	struct addrinfo hints, *res = NULL;
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_STREAM;
+	if (getaddrinfo(host.c_str(), NULL, &hints, &res) != 0 || res == NULL) {
+		return false;
+	}
+	char buf[INET_ADDRSTRLEN];
+	struct sockaddr_in *addr = (struct sockaddr_in *) res->ai_addr;
+	inet_ntop(AF_INET, &addr->sin_addr, buf, sizeof(buf));
+	ip = buf;
+	freeaddrinfo(res);
+	return true;
+}
+
+bool LoadConfig(const std::string &path, std::vector<NodeInfo> &nodes) {
+	std::ifstream in(path.c_str());
+	if (!in) {
+		std::cerr << "ERROR: cannot open config " << path << std::endl;
+		return false;
+	}
+	nodes.clear();
+	std::string line;
+	int line_no = 0;
+	while (std::getline(in, line)) {
+		line_no++;
+		if (line.empty() || line[0] == '#') continue;
+		std::istringstream ss(line);
+		NodeInfo n;
+		if (!(ss >> n.id >> n.host >> n.port)) {
+			if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+			std::cerr << "ERROR: bad config line " << line_no << ": " << line << std::endl;
+			return false;
+		}
+		if (FindNode(nodes, n.id) != -1) {
+			std::cerr << "ERROR: duplicate node id " << n.id << std::endl;
+			return false;
+		}
+		if (!ResolveIPv4(n.host, n.ip)) {
+			std::cerr << "ERROR: cannot resolve host " << n.host << std::endl;
+			return false;
+		}
+		nodes.push_back(n);
+	}
+	if (nodes.empty()) {
+		std::cerr << "ERROR: config " << path << " has no nodes" << std::endl;
+		return false;
+	}
+	return true;
+}
+
+int FindNode(const std::vector<NodeInfo> &nodes, int id) {
+	for (size_t i = 0; i < nodes.size(); i++) {
+		if (nodes[i].id == id) return (int) i;
+	}
+	return -1;
+}
