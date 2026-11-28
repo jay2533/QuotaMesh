@@ -40,7 +40,10 @@ bool ServerSocket::Init(int port) {
 		return false;
 	}
 
-	listen(fd_, 8);
+	// Backlog 128 (was 8 in PA3): the load generator and gateways open
+	// ~100+ connections at the same instant; an overflowing backlog makes the
+	// kernel drop SYNs, which shows up as 1-second connect stalls.
+	listen(fd_, 128);
 
 	is_initialized_ = true;
 	return true;

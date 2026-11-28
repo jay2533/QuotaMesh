@@ -1,3 +1,5 @@
-# QuotaMesh config: <node_id> <host> <port>
-# Single gateway, for the single-node sanity test.
-0 127.0.0.1 21300
+# QuotaMesh config: <node_id> <role> <host> <port>
+# role: gateway | central   (N = number of gateway lines)
+# Single gateway + central server on one machine.
+0 gateway 127.0.0.1 21300
+9 central 127.0.0.1 21310

@@ -27,6 +27,10 @@ public:
 	int NagleOn(bool on_off);
 	bool IsNagleOn();
 
+	// Make Recv fail (and close the socket) if no data arrives within ms.
+	// 0 = wait forever (the default).
+	int SetRecvTimeout(int ms);
+
 	void Close();
 };
 

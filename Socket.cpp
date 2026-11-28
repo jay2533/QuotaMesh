@@ -86,6 +86,17 @@ bool Socket::IsNagleOn() {
 	return (nagle_ == NAGLE_ON) ? true : false;
 }
 
+int Socket::SetRecvTimeout(int ms) {
+	struct timeval tv;
+	tv.tv_sec = ms / 1000;
+	tv.tv_usec = (ms % 1000) * 1000;
+	if (setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
+		perror("ERROR: setsockopt SO_RCVTIMEO failed");
+		return 0;
+	}
+	return 1;
+}
+
 void Socket::Close() {
 	shutdown(fd_, SHUT_RDWR);
 	close(fd_);

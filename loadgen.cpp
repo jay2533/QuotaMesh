@@ -37,7 +37,10 @@
 #include "Messages.h"
 #include "TimeUtil.h"
 
-static const int kMaxWorkers = 8;
+// Each worker is synchronous, so its max rate is 1 / latency. 32 workers at
+// ~312 req/s each covers 10k req/s even if latency approaches 3 ms (central
+// mode adds a second network hop).
+static const int kMaxWorkers = 32;
 
 struct Record {
 	long long timestamp_ms;	// wall clock when the request was sent
@@ -148,8 +151,13 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
-	std::vector<NodeInfo> gateways;
-	if (!LoadConfig(config_file, gateways)) return 1;
+	std::vector<NodeInfo> nodes;
+	if (!LoadConfig(config_file, nodes)) return 1;
+	std::vector<NodeInfo> gateways = GatewayNodes(nodes);	// never the central entry
+	if (gateways.empty()) {
+		std::cerr << "ERROR: no gateway entries in " << config_file << std::endl;
+		return 1;
+	}
 
 	// Build the workers.
 	std::vector<Worker> workers;

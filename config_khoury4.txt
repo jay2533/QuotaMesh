@@ -1,0 +1,8 @@
+# QuotaMesh config: <node_id> <role> <host> <port>
+# role: gateway | central   (N = number of gateway lines)
+# 4 gateways on linux-075..078; central (and the load generator) on linux-079.
+0 gateway linux-075.khoury.northeastern.edu 21300
+1 gateway linux-076.khoury.northeastern.edu 21300
+2 gateway linux-077.khoury.northeastern.edu 21300
+3 gateway linux-078.khoury.northeastern.edu 21300
+9 central linux-079.khoury.northeastern.edu 21310

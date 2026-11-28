@@ -1,10 +1,8 @@
 # QuotaMesh Makefile
 #
-#   make            build gateway, loadgen, tests
+#   make            build gateway, central, loadgen, tests
 #   make tests      build the unit tests (run with ./tests)
 #   make clean
-#
-# Targets "central" will be added when the central counter server exists.
 
 CXX      := g++
 CXXFLAGS := -std=c++11 -O2 -Wall -pthread
@@ -13,13 +11,20 @@ LDFLAGS  := -pthread
 # Code shared by every binary.
 COMMON_OBJS := Socket.o ServerSocket.o ClientSocket.o Messages.o Config.o
 
-GATEWAY_OBJS := gateway.o LocalLimiter.o $(COMMON_OBJS)
-LOADGEN_OBJS := loadgen.o $(COMMON_OBJS)
-TESTS_OBJS   := tests.o LocalLimiter.o $(COMMON_OBJS)
+# Shared by the two servers (gateway and central).
+SERVER_OBJS := LocalLimiter.o DecisionLog.o Shutdown.o
 
-all: gateway loadgen tests
+GATEWAY_OBJS := gateway.o $(SERVER_OBJS) $(COMMON_OBJS)
+CENTRAL_OBJS := central.o $(SERVER_OBJS) $(COMMON_OBJS)
+LOADGEN_OBJS := loadgen.o $(COMMON_OBJS)
+TESTS_OBJS   := tests.o LocalLimiter.o GCounter.o CrdtStore.o $(COMMON_OBJS)
+
+all: gateway central loadgen tests
 
 gateway: $(GATEWAY_OBJS)
+	$(CXX) $(LDFLAGS) -o $@ $^
+
+central: $(CENTRAL_OBJS)
 	$(CXX) $(LDFLAGS) -o $@ $^
 
 loadgen: $(LOADGEN_OBJS)
@@ -34,6 +39,6 @@ tests: $(TESTS_OBJS)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 clean:
-	rm -f *.o gateway loadgen tests
+	rm -f *.o gateway central loadgen tests
 
 .PHONY: all clean

@@ -1,6 +1,8 @@
-# QuotaMesh config: <node_id> <host> <port>
-# 4 gateways on one machine, for local testing.
-0 127.0.0.1 21300
-1 127.0.0.1 21301
-2 127.0.0.1 21302
-3 127.0.0.1 21303
+# QuotaMesh config: <node_id> <role> <host> <port>
+# role: gateway | central   (N = number of gateway lines)
+# 4 gateways + central server on one machine, for local testing.
+0 gateway 127.0.0.1 21300
+1 gateway 127.0.0.1 21301
+2 gateway 127.0.0.1 21302
+3 gateway 127.0.0.1 21303
+9 central 127.0.0.1 21310

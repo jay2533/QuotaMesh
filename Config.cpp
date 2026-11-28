@@ -39,9 +39,18 @@ bool LoadConfig(const std::string &path, std::vector<NodeInfo> &nodes) {
 		if (line.empty() || line[0] == '#') continue;
 		std::istringstream ss(line);
 		NodeInfo n;
-		if (!(ss >> n.id >> n.host >> n.port)) {
+		if (!(ss >> n.id >> n.role >> n.host >> n.port)) {
 			if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
-			std::cerr << "ERROR: bad config line " << line_no << ": " << line << std::endl;
+			std::cerr << "ERROR: bad config line " << line_no
+				<< " (want: id role host port): " << line << std::endl;
+			return false;
+		}
+		if (n.role != "gateway" && n.role != "central") {
+			std::cerr << "ERROR: unknown role '" << n.role << "' on line " << line_no << std::endl;
+			return false;
+		}
+		if (n.role == "central" && FindCentral(nodes) != -1) {
+			std::cerr << "ERROR: more than one central entry" << std::endl;
 			return false;
 		}
 		if (FindNode(nodes, n.id) != -1) {
@@ -59,6 +68,21 @@ bool LoadConfig(const std::string &path, std::vector<NodeInfo> &nodes) {
 		return false;
 	}
 	return true;
+}
+
+std::vector<NodeInfo> GatewayNodes(const std::vector<NodeInfo> &nodes) {
+	std::vector<NodeInfo> out;
+	for (size_t i = 0; i < nodes.size(); i++) {
+		if (nodes[i].role == "gateway") out.push_back(nodes[i]);
+	}
+	return out;
+}
+
+int FindCentral(const std::vector<NodeInfo> &nodes) {
+	for (size_t i = 0; i < nodes.size(); i++) {
+		if (nodes[i].role == "central") return (int) i;
+	}
+	return -1;
 }
 
 int FindNode(const std::vector<NodeInfo> &nodes, int id) {

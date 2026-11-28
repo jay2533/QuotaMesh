@@ -3,14 +3,21 @@
 //
 //   make tests && ./tests
 
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include <arpa/inet.h>
 
 #include "Config.h"
+#include "CrdtStore.h"
+#include "GCounter.h"
 #include "LocalLimiter.h"
 #include "Messages.h"
 
@@ -97,16 +104,182 @@ static void TestLimiterConcurrent() {
 	CHECK(total == limit);
 }
 
-static void TestConfig() {
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+static const char *kTmpConfig = "tests_tmp_config.txt";
+
+static bool LoadFromString(const std::string &text, std::vector<NodeInfo> &nodes) {
+	std::ofstream out(kTmpConfig);
+	out << text;
+	out.close();
+	bool ok = LoadConfig(kTmpConfig, nodes);
+	std::remove(kTmpConfig);
+	return ok;
+}
+
+static void TestConfigFile() {
 	std::vector<NodeInfo> nodes;
 	CHECK(LoadConfig("config_local4.txt", nodes));
-	CHECK(nodes.size() == 4);
-	if (nodes.size() == 4) {
-		CHECK(nodes[0].id == 0 && nodes[0].port == 21300 && nodes[0].ip == "127.0.0.1");
-		CHECK(nodes[3].id == 3 && nodes[3].port == 21303);
+	CHECK(nodes.size() == 5);
+	std::vector<NodeInfo> gws = GatewayNodes(nodes);
+	CHECK(gws.size() == 4);	// N counts gateways only
+	if (gws.size() == 4) {
+		CHECK(gws[0].id == 0 && gws[0].port == 21300 && gws[0].ip == "127.0.0.1");
+		CHECK(gws[3].id == 3 && gws[3].port == 21303);
 	}
+	int c = FindCentral(nodes);
+	CHECK(c >= 0 && nodes[c].role == "central" && nodes[c].port == 21310);
 	CHECK(FindNode(nodes, 2) == 2);
 	CHECK(FindNode(nodes, 99) == -1);
+}
+
+static void TestConfigRoles() {
+	std::vector<NodeInfo> nodes;
+	// Comments, blank lines, central listed first: gateways keep file order.
+	CHECK(LoadFromString(
+		"# comment\n"
+		"\n"
+		"7 central 127.0.0.1 5000\n"
+		"2 gateway 127.0.0.1 5002\n"
+		"1 gateway localhost 5001\n", nodes));
+	CHECK(nodes.size() == 3);
+	std::vector<NodeInfo> gws = GatewayNodes(nodes);
+	CHECK(gws.size() == 2);
+	if (gws.size() == 2) {
+		CHECK(gws[0].id == 2 && gws[1].id == 1);
+		CHECK(gws[1].ip == "127.0.0.1");	// "localhost" resolved
+	}
+	CHECK(FindCentral(nodes) == 0);
+
+	// No central entry is fine (local mode).
+	CHECK(LoadFromString("0 gateway 127.0.0.1 5000\n", nodes));
+	CHECK(FindCentral(nodes) == -1);
+
+	std::cerr << "(the next 4 ERROR lines are expected)" << std::endl;
+	CHECK(!LoadFromString("0 router 127.0.0.1 5000\n", nodes));			// bad role
+	CHECK(!LoadFromString("0 127.0.0.1 5000\n", nodes));					// old 3-column format
+	CHECK(!LoadFromString("0 gateway 127.0.0.1 5000\n"
+		"0 gateway 127.0.0.1 5001\n", nodes));								// duplicate id
+	CHECK(!LoadFromString("8 central 127.0.0.1 5000\n"
+		"9 central 127.0.0.1 5001\n", nodes));								// two centrals
+}
+
+// ---------------------------------------------------------------------------
+// G-Counter
+// ---------------------------------------------------------------------------
+
+static GCounter Make(uint32_t a, uint32_t b, uint32_t c) {
+	GCounter g(3);
+	g.Set(0, a); g.Set(1, b); g.Set(2, c);
+	return g;
+}
+
+static GCounter Merged(GCounter a, const GCounter &b) {	// a is a copy
+	a.Merge(b);
+	return a;
+}
+
+static void TestGCounterBasic() {
+	GCounter g(4);
+	CHECK(g.Value() == 0);
+	g.Increment(2); g.Increment(2); g.Increment(0);
+	CHECK(g.Get(2) == 2 && g.Get(0) == 1 && g.Value() == 3);
+
+	GCounter a = Make(5, 0, 2), b = Make(1, 4, 2);
+	CHECK(Merged(a, b) == Make(5, 4, 2));
+	CHECK(Merged(a, b).Value() == 11);
+}
+
+static void TestGCounterCommutative() {
+	GCounter a = Make(5, 0, 7), b = Make(1, 9, 7);
+	CHECK(Merged(a, b) == Merged(b, a));
+}
+
+static void TestGCounterAssociative() {
+	GCounter a = Make(5, 0, 1), b = Make(1, 9, 0), c = Make(3, 3, 8);
+	CHECK(Merged(Merged(a, b), c) == Merged(a, Merged(b, c)));
+}
+
+static void TestGCounterIdempotent() {
+	GCounter a = Make(5, 2, 1), b = Make(1, 9, 0);
+	CHECK(Merged(a, a) == a);
+	GCounter ab = Merged(a, b);
+	CHECK(Merged(ab, b) == ab);		// receiving the same gossip twice changes nothing
+}
+
+static void TestGCounterRandomOrders() {
+	// Simulate N gateways each incrementing its own slot, then deliver their
+	// states to a replica in many random orders, with duplicates. Every
+	// order must give the same counter, equal to the true total.
+	const int n = 5;
+	std::mt19937 rng(42);
+	std::vector<GCounter> replicas(n, GCounter(n));
+	uint64_t true_total = 0;
+	for (int i = 0; i < n; i++) {
+		int incs = rng() % 100;
+		for (int k = 0; k < incs; k++) replicas[i].Increment(i);
+		true_total += incs;
+	}
+
+	GCounter reference(n);
+	for (int i = 0; i < n; i++) reference.Merge(replicas[i]);
+	CHECK(reference.Value() == true_total);
+
+	for (int trial = 0; trial < 200; trial++) {
+		std::vector<int> order;
+		for (int i = 0; i < n; i++) order.push_back(i);
+		int dups = rng() % 5;
+		for (int d = 0; d < dups; d++) order.push_back(rng() % n);
+		std::shuffle(order.begin(), order.end(), rng);
+
+		GCounter g(n);
+		for (size_t j = 0; j < order.size(); j++) g.Merge(replicas[order[j]]);
+		CHECK(g == reference);
+		CHECK(g.Value() == true_total);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// CRDT store
+// ---------------------------------------------------------------------------
+
+static void TestStoreIncrementAndMerge() {
+	CrdtStore s(3);
+	CHECK(s.Value(7, 100) == 0);
+	CHECK(s.Increment(7, 100, 0) == 1);
+	CHECK(s.Increment(7, 100, 0) == 2);
+	CHECK(s.Increment(8, 100, 0) == 1);		// different user: separate counter
+	CHECK(s.Increment(7, 101, 0) == 1);		// different window: separate counter
+
+	s.Merge(7, 100, Make(0, 5, 1));			// peers' counts arrive
+	CHECK(s.Value(7, 100) == 2 + 5 + 1);
+	CHECK(s.Get(7, 100) == Make(2, 5, 1));
+	s.Merge(7, 100, Make(1, 3, 0));			// stale gossip: no effect
+	CHECK(s.Value(7, 100) == 8);
+	CHECK(s.Get(99, 100) == GCounter(3));	// absent -> zeros
+}
+
+static void TestStoreGarbageCollect() {
+	CrdtStore s(2);
+	for (long long w = 8; w <= 11; w++) {
+		s.Increment(1, w, 0);
+		s.Increment(2, w, 1);
+	}
+	CHECK(s.Size() == 8);
+
+	s.GarbageCollect(10);		// keep windows 9 (previous) and 10, 11
+	CHECK(s.Size() == 6);
+	CHECK(s.Value(1, 8) == 0 && s.Value(2, 8) == 0);
+	CHECK(s.Value(1, 9) == 1 && s.Value(2, 9) == 1);
+	CHECK(s.Value(1, 11) == 1);
+
+	s.GarbageCollect(10);		// idempotent
+	CHECK(s.Size() == 6);
+
+	s.GarbageCollect(20);		// everything is old
+	CHECK(s.Size() == 0);
 }
 
 int main() {
@@ -117,7 +290,15 @@ int main() {
 	TestLimiterNewWindowResets();
 	TestLimiterRejectsDoNotConsume();
 	TestLimiterConcurrent();
-	TestConfig();
+	TestConfigFile();
+	TestConfigRoles();
+	TestGCounterBasic();
+	TestGCounterCommutative();
+	TestGCounterAssociative();
+	TestGCounterIdempotent();
+	TestGCounterRandomOrders();
+	TestStoreIncrementAndMerge();
+	TestStoreGarbageCollect();
 
 	if (failures == 0) {
 		std::cout << "ALL TESTS PASSED" << std::endl;

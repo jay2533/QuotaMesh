@@ -26,7 +26,7 @@ A gossip-based distributed rate limiter (CS 6650 course project).
 - Defaults: `L = 100`, 1000 users.
 
 ## Configuration
-- Text config file: one line per node with `node_id host port`.
+- Text config file: one line per node with `node_id role host port`, role = `gateway` | `central`. `#` starts a comment line. N = number of gateway entries.
 - Static membership (no join/leave protocol).
 
 ## Fault injection
