@@ -1,3 +1,6 @@
+// Exact fixed-window per-user counter for one process. Used by gateways in
+// local mode (limit / N) and by the central server (full limit).
+
 #ifndef __LOCALLIMITER_H__
 #define __LOCALLIMITER_H__
 

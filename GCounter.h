@@ -1,3 +1,5 @@
+// Grow-only counter CRDT: one slot per gateway, merge = element-wise max.
+
 #ifndef __GCOUNTER_H__
 #define __GCOUNTER_H__
 
@@ -35,7 +37,6 @@ public:
 	void Set(int i, uint32_t v) { slots_[i] = v; }	// for unmarshalling / tests
 
 	bool operator==(const GCounter &o) const { return slots_ == o.slots_; }
-	bool operator!=(const GCounter &o) const { return slots_ != o.slots_; }
 };
 
 #endif

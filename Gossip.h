@@ -1,3 +1,6 @@
+// Gossip agent: background push-pull anti-entropy between gateways, plus
+// fault injection (drop / delay) and gossip statistics.
+
 #ifndef __GOSSIP_H__
 #define __GOSSIP_H__
 
@@ -76,8 +79,6 @@ public:
 		kNumFailReasons
 	};
 	static const char *FailReasonName(int r);
-
-	int GossipMs() const { return gossip_ms_; }
 
 private:
 	struct Peer {

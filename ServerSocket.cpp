@@ -1,3 +1,6 @@
+// Listening TCP socket (from PA3). Accepted sockets inherit the listening
+// socket's Nagle setting.
+
 #include <iostream>
 
 #include <string.h>

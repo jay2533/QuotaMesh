@@ -1,3 +1,6 @@
+// Per-(window, user) G-Counters held by one gateway in gossip mode, with
+// the version tracking that gossip uses to send only changed counters.
+
 #ifndef __CRDTSTORE_H__
 #define __CRDTSTORE_H__
 
@@ -88,7 +91,6 @@ public:
 
 	size_t Size();
 	uint64_t Version();
-	std::vector<Key> Keys();	// for tests / debugging
 };
 
 #endif

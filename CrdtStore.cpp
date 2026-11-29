@@ -1,3 +1,5 @@
+// CRDT store for gossip mode (see CrdtStore.h).
+
 #include <algorithm>
 #include <climits>
 
@@ -102,13 +104,4 @@ size_t CrdtStore::Size() {
 uint64_t CrdtStore::Version() {
 	std::lock_guard<std::mutex> lock(mtx_);
 	return version_;
-}
-
-std::vector<CrdtStore::Key> CrdtStore::Keys() {
-	std::lock_guard<std::mutex> lock(mtx_);
-	std::vector<Key> keys;
-	for (std::map<Key, Entry>::iterator it = counters_.begin(); it != counters_.end(); ++it) {
-		keys.push_back(it->first);
-	}
-	return keys;
 }

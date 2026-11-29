@@ -1,3 +1,6 @@
+// TCP socket base class (from PA3): whole-buffer Send/Recv, Nagle on/off,
+// receive timeout, and the errno of the last failure.
+
 #ifndef __SOCKET_H__
 #define __SOCKET_H__
 

@@ -1,3 +1,6 @@
+// Config file parsing: one "<node_id> <role> <host> <port>" line per node,
+// role = gateway | central.
+
 #ifndef __CONFIG_H__
 #define __CONFIG_H__
 

@@ -1,3 +1,8 @@
+// TCP socket base class from PA3: Send/Recv loop until the whole buffer is
+// transferred, and close the socket on any failure (callers just check the
+// return value; LastError() says why). Send uses MSG_NOSIGNAL so writing to
+// a dead peer returns an error instead of killing the process with SIGPIPE.
+
 #include "Socket.h"
 
 #include <iostream>
@@ -31,12 +36,6 @@ int Socket::Send(char *buffer, int size, int flags) {
 		bytes_written = send(fd_, buffer + offset, size, flags | MSG_NOSIGNAL);
 		if (bytes_written < 0) {
 			last_errno_ = errno;	// save before Close() can overwrite it
-			/*
-			if (errno == EAGAIN || errno == EWOULDBLOCK) {
-				perror("ERROR: send retry");
-				continue;
-			}
-			*/
 			Close();
 			return 0;
 		}
@@ -54,13 +53,6 @@ int Socket::Recv(char *buffer, int size, int flags) {
 		bytes_read = recv(fd_, buffer + offset, size, flags);
 		if (bytes_read <= 0) {
 			last_errno_ = (bytes_read == 0) ? 0 : errno;	// 0 = orderly close
-			/*
-			if (errno == EAGAIN || errno == EWOULDBLOCK) {
-				//perror("ERROR: recv retry");
-				continue;
-			}
-			*/
-			//perror("ERROR: failed to recv");
 			Close();
 			return 0;
 		}
@@ -102,12 +94,5 @@ int Socket::SetRecvTimeout(int ms) {
 void Socket::Close() {
 	shutdown(fd_, SHUT_RDWR);
 	close(fd_);
-	//perror("Socket closed");
 	is_initialized_ = false;
 }
-
-
-
-
-
-

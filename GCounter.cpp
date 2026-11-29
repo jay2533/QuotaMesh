@@ -1,3 +1,5 @@
+// Grow-only counter CRDT (see GCounter.h).
+
 #include <algorithm>
 #include <cassert>
 

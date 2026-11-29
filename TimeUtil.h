@@ -1,3 +1,6 @@
+// Clock helpers: wall clock for rate-limit windows and timestamps,
+// monotonic clock for latency measurements.
+
 #ifndef __TIMEUTIL_H__
 #define __TIMEUTIL_H__
 

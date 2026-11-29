@@ -1,3 +1,6 @@
+// Gossip agent (see Gossip.h): initiator loop, responder side, batch
+// marshalling, failure classification, and status reporting.
+
 #include <chrono>
 #include <errno.h>
 #include <iostream>

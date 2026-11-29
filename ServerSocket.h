@@ -1,3 +1,6 @@
+// Listening TCP socket (from PA3): Init(port) binds and listens, Accept()
+// returns one ServerSocket per accepted connection.
+
 #ifndef __SERVERSOCKET_H__
 #define __SERVERSOCKET_H__
 

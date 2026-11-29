@@ -121,7 +121,7 @@ static bool LoadFromString(const std::string &text, std::vector<NodeInfo> &nodes
 
 static void TestConfigFile() {
 	std::vector<NodeInfo> nodes;
-	CHECK(LoadConfig("config_local4.txt", nodes));
+	CHECK(LoadConfig("configs/config_local4.txt", nodes));
 	CHECK(nodes.size() == 5);
 	std::vector<NodeInfo> gws = GatewayNodes(nodes);
 	CHECK(gws.size() == 4);	// N counts gateways only

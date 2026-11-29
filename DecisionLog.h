@@ -1,3 +1,5 @@
+// In-memory log of rate-limit decisions, written to CSV at shutdown.
+
 #ifndef __DECISIONLOG_H__
 #define __DECISIONLOG_H__
 

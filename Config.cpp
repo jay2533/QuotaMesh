@@ -1,3 +1,5 @@
+// Config file parsing and hostname resolution (see Config.h).
+
 #include <fstream>
 #include <iostream>
 #include <sstream>

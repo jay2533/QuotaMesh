@@ -1,3 +1,5 @@
+// Fixed-window per-user counter (see LocalLimiter.h).
+
 #include "LocalLimiter.h"
 #include "TimeUtil.h"
 

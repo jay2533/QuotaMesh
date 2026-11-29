@@ -1,3 +1,5 @@
+// Outgoing TCP connection (from PA3), with an optional connect/send timeout.
+
 #ifndef __CLIENTSOCKET_H__
 #define __CLIENTSOCKET_H__
 

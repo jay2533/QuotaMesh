@@ -1,3 +1,6 @@
+// Outgoing TCP connection (from PA3). Init() connects to ip:port; with
+// timeout_ms > 0 a dead host fails fast instead of blocking for minutes.
+
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>

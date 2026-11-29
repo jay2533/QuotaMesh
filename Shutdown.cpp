@@ -1,3 +1,5 @@
+// Signal handling for clean shutdown (see Shutdown.h).
+
 #include <iostream>
 #include <thread>
 

@@ -1,10 +1,23 @@
-*.o
+# Build outputs, experiment data and archives: everything here is regenerated
+# by make, the experiment scripts, or deploy.ps1.
+
+# Binaries and objects
 gateway
-loadgen
 central
-tests
+loadgen
 ctl
 skew
+tests
+*.o
+
+# Experiment data (raw logs and results folders; summary plots are committed
+# separately under final_results/)
 *.csv
+*.csv.gz
 results*/
+
+# Archives (deploy.ps1 builds qm.tar)
+*.tar
+
+# Python
 __pycache__/

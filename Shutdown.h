@@ -1,3 +1,6 @@
+// Clean shutdown on SIGINT / SIGTERM: a dedicated thread waits for the
+// signal and runs a callback (e.g. write the CSV logs) before exiting.
+
 #ifndef __SHUTDOWN_H__
 #define __SHUTDOWN_H__
 

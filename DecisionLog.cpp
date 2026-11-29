@@ -1,3 +1,5 @@
+// In-memory decision log (see DecisionLog.h).
+
 #include <fstream>
 #include <iostream>
 
