@@ -1,10 +1,16 @@
 // QuotaMesh load generator.
 //
 //   ./loadgen <config_file> <num_users> <rate_per_user> <duration_sec> <pattern> <out_csv> [limit]
-//             [--workers W] [--no-csv]
+//             [--workers W] [--no-csv] [--failover]
 //
-//   --no-csv: don't write out_csv (throughput runs: millions of rows); the
-//             summary still reports counts, rate and latency percentiles.
+//   --no-csv:   don't write out_csv (throughput runs: millions of rows); the
+//               summary still reports counts, rate and latency percentiles.
+//   --failover: when a worker's connection to a gateway breaks, that gateway
+//               is dead for that worker; requests that would have gone to it
+//               (including the one that hit the break) go to the remaining
+//               live gateways, round-robin, instead of becoming errors. The
+//               CSV records the gateway that actually answered. Without it,
+//               requests to a dead gateway are recorded as errors (-1).
 //
 // pattern:
 //   uniform - every user sends rate_per_user req/s; each request goes to a
@@ -63,10 +69,24 @@ struct Worker {
 	bool round_robin;			// true: cycle gateways; false: random gateway
 	int fixed_gateway;			// >= 0: always this gateway index (overrides the above)
 	std::vector<Record> records;
+	long long failed_over;		// answered by a different gateway than chosen (--failover)
 };
 
+// Next live gateway after *rr, round-robin; updates *rr. -1 if none is alive.
+static int NextAlive(const std::vector<bool> &alive, int *rr) {
+	int num_gw = (int) alive.size();
+	for (int i = 1; i <= num_gw; i++) {
+		int c = (*rr + i) % num_gw;
+		if (alive[c]) {
+			*rr = c;
+			return c;
+		}
+	}
+	return -1;
+}
+
 static void RunWorker(Worker *w, const std::vector<NodeInfo> *gateways,
-		long long start_us, long long end_us, int num_workers) {
+		long long start_us, long long end_us, int num_workers, bool failover) {
 	const std::vector<NodeInfo> &gw = *gateways;
 	int num_gw = (int) gw.size();
 
@@ -90,6 +110,7 @@ static void RunWorker(Worker *w, const std::vector<NodeInfo> *gateways,
 		}
 	}
 	std::vector<bool> alive(num_gw, true);
+	int rr = w->index % num_gw;	// failover round-robin position (spread workers out)
 
 	std::mt19937 rng(12345 + w->index);	// fixed seed per worker: repeatable runs
 	std::uniform_int_distribution<int> pick_gw(0, num_gw - 1);
@@ -119,22 +140,33 @@ static void RunWorker(Worker *w, const std::vector<NodeInfo> *gateways,
 
 		Record r;
 		r.timestamp_ms = WallMs();
-		r.gateway_id = gw[g].id;
 		r.user_id = user;
 		r.allowed = -1;
 
 		long long t0 = MonoUs();
-		if (alive[g]) {
+		bool moved = false;
+		// At most one attempt per gateway: without --failover only the first.
+		for (int attempt = 0; attempt < num_gw; attempt++) {
+			if (!alive[g]) {
+				if (!failover) break;
+				int next = NextAlive(alive, &rr);
+				if (next < 0) break;	// every gateway is dead: error
+				g = next;
+				moved = true;
+			}
 			req.SetRequest(user, (int) n);
 			req.Marshal(buf);
 			if (socks[g]->Send(buf, req.Size()) && socks[g]->Recv(buf, resp.Size())) {
 				resp.Unmarshal(buf);
 				if (resp.GetRequestId() == (int) n) r.allowed = resp.GetAllowed();
-			} else {
-				alive[g] = false;	// Socket closes itself on failure; stop using it
-				std::cerr << "WARNING: lost connection to gateway " << gw[g].id << std::endl;
+				break;
 			}
+			alive[g] = false;	// Socket closes itself on failure; stop using it
+			std::cerr << "WARNING: lost connection to gateway " << gw[g].id << std::endl;
+			if (!failover) break;
 		}
+		r.gateway_id = gw[g].id;	// the gateway that answered (or failed last)
+		if (moved && r.allowed != -1) w->failed_over++;
 		r.latency_us = MonoUs() - t0;
 		w->records.push_back(r);
 	}
@@ -147,7 +179,7 @@ static bool ByTime(const Record &a, const Record &b) {
 int main(int argc, char *argv[]) {
 	if (argc < 7) {
 		std::cerr << "usage: " << argv[0] << " <config_file> <num_users> <rate_per_user>"
-			" <duration_sec> <pattern> <out_csv> [limit] [--workers W] [--no-csv]" << std::endl;
+			" <duration_sec> <pattern> <out_csv> [limit] [--workers W] [--no-csv] [--failover]" << std::endl;
 		std::cerr << "  pattern: uniform | skewed | hot   (limit used by skewed/hot, default 100)" << std::endl;
 		return 1;
 	}
@@ -160,10 +192,12 @@ int main(int argc, char *argv[]) {
 	int limit = 100;
 	int max_workers = kDefaultWorkers;
 	bool write_csv = true;
+	bool failover = false;
 	for (int i = 7; i < argc; i++) {
 		std::string a = argv[i];
 		if (a == "--workers" && i + 1 < argc) max_workers = atoi(argv[++i]);
 		else if (a == "--no-csv") write_csv = false;
+		else if (a == "--failover") failover = true;
 		else if (a.compare(0, 2, "--") != 0 && i == 7) limit = atoi(argv[i]);
 		else { std::cerr << "ERROR: bad argument '" << a << "'" << std::endl; return 1; }
 	}
@@ -217,13 +251,14 @@ int main(int argc, char *argv[]) {
 	}
 	for (size_t i = 0; i < workers.size(); i++) {
 		workers[i].index = (int) i;
+		workers[i].failed_over = 0;
 		workers[i].records.reserve((size_t) (workers[i].users.size() *
 			workers[i].rate_per_user * duration) + 16);
 	}
 
 	std::cout << "loadgen: " << gateways.size() << " gateways, " << num_users << " users, "
 		<< rate << " req/s/user, " << duration << " s, pattern=" << pattern
-		<< ", " << workers.size() << " worker threads" << std::endl;
+		<< ", " << workers.size() << " worker threads" << (failover ? ", failover on" : "") << std::endl;
 
 	// Start a little in the future so all workers finish connecting first.
 	long long start_us = MonoUs() + 200000;
@@ -231,7 +266,7 @@ int main(int argc, char *argv[]) {
 	std::vector<std::thread> threads;
 	for (size_t i = 0; i < workers.size(); i++) {
 		threads.push_back(std::thread(RunWorker, &workers[i], &gateways,
-			start_us, end_us, (int) workers.size()));
+			start_us, end_us, (int) workers.size(), failover));
 	}
 	for (size_t i = 0; i < threads.size(); i++) threads[i].join();
 
@@ -242,7 +277,8 @@ int main(int argc, char *argv[]) {
 	}
 	std::sort(all.begin(), all.end(), ByTime);
 
-	long long allowed = 0, rejected = 0, errors = 0;
+	long long allowed = 0, rejected = 0, errors = 0, failed_over = 0;
+	for (size_t i = 0; i < workers.size(); i++) failed_over += workers[i].failed_over;
 	std::vector<long long> latencies;	// of answered requests only
 	latencies.reserve(all.size());
 	for (size_t i = 0; i < all.size(); i++) {
@@ -273,6 +309,10 @@ int main(int argc, char *argv[]) {
 		<< " req/s, target " << target << ")" << std::endl;
 	std::cout << "allowed " << allowed << ", rejected " << rejected
 		<< ", errors " << errors << std::endl;
+	if (failover) {
+		std::cout << "failed_over " << failed_over
+			<< " (answered by another gateway after the chosen one died)" << std::endl;
+	}
 	if (!latencies.empty()) {
 		std::cout << "latency_us p50 " << latencies[latencies.size() / 2]
 			<< " p99 " << latencies[(size_t) (latencies.size() * 0.99)]

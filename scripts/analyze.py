@@ -14,10 +14,11 @@ Definitions (all per experiment run, using the load generator's view):
                   last (partial) windows are dropped
   over-admission  for user 0 (the hot user): max(0, allowed_in_window - limit),
                   mean and p99 over windows. 0 = perfectly enforced
-  false rejects   per user and window: max(0, min(sent, limit) - allowed), i.e.
-                  requests a perfect limiter would have allowed but we did not
-                  (requests with no answer count as not allowed)
-  errors          requests that got no answer (gateway dead)
+  false rejects   per user and window, answered requests only:
+                  max(0, min(answered, limit) - allowed), i.e. requests a
+                  perfect limiter would have allowed but we rejected
+  errors          requests that got no answer (gateway dead); reported
+                  separately, never counted as false rejects
   latency         p50 / p99 of answered requests, microseconds
   throughput      answered requests per second
   gossip bytes/s  bytes sent by all gateways' gossip agents / (stop - reset)
@@ -152,7 +153,7 @@ def analyze_loadgen_csv(run_dir, limit):
         return None
     per_w = defaultdict(lambda: {"answered": 0, "allowed": 0, "rejected": 0, "errors": 0,
                                  "u0_allowed": 0, "u0_sent": 0, "false_rejects": 0})
-    sent_uw = defaultdict(int)		# (window, user) -> requests sent
+    answered_uw = defaultdict(int)	# (window, user) -> requests answered (allowed or rejected)
     allowed_uw = defaultdict(int)	# (window, user) -> requests allowed
     latencies = []
     for row in csv.reader(f):
@@ -161,13 +162,13 @@ def analyze_loadgen_csv(run_dir, limit):
         ts, user, allowed, lat = int(row[0]), int(row[2]), int(row[3]), int(row[4])
         w = ts // 1000
         s = per_w[w]
-        sent_uw[(w, user)] += 1
         if user == 0:
             s["u0_sent"] += 1
         if allowed == -1:
-            s["errors"] += 1
+            s["errors"] += 1	# no answer: counted as an error, never as a false reject
             continue
         s["answered"] += 1
+        answered_uw[(w, user)] += 1
         latencies.append(lat)
         if allowed == 1:
             s["allowed"] += 1
@@ -176,14 +177,15 @@ def analyze_loadgen_csv(run_dir, limit):
                 s["u0_allowed"] += 1
         else:
             s["rejected"] += 1
-    # False rejects per (user, window): requests that a perfect limiter would
-    # have allowed but we did not, i.e. max(0, min(sent, limit) - allowed).
+    # False rejects per (user, window), over ANSWERED requests only: requests a
+    # perfect limiter would have allowed but we rejected, i.e.
+    # max(0, min(answered, limit) - allowed). Unanswered requests are errors.
     # (Counted per window rather than per request on purpose: loadgen stamps a
     # request when sent, the gateway when it decides, so a request near a
     # second boundary can land in different windows. Per-request "rejected
     # while count < limit" would turn a 1-request skew into ~200 false rejects.)
-    for (w, user), sent in sent_uw.items():
-        per_w[w]["false_rejects"] += max(0, min(sent, limit) - allowed_uw[(w, user)])
+    for (w, user), answered in answered_uw.items():
+        per_w[w]["false_rejects"] += max(0, min(answered, limit) - allowed_uw[(w, user)])
     if len(per_w) < 3:
         return None
     windows = sorted(per_w)
@@ -524,16 +526,17 @@ def main():
     print("wrote %s and %s" % (os.path.join(results, "runs.csv"), os.path.join(results, "summary.csv")))
 
     # A short table on stdout.
-    print("\n%-34s %5s %9s %8s %8s %8s %8s %8s %8s" % (
-        "experiment", "reps", "thr/s", "p50us", "p99us", "u0/win", "over", "falseR/s", "conv_ms"))
+    print("\n%-34s %5s %9s %8s %8s %8s %8s %8s %8s %8s" % (
+        "experiment", "reps", "thr/s", "p50us", "p99us", "u0/win", "over", "falseR/s", "errors/s",
+        "conv_ms"))
     for s in summary:
         def f(m, fmt="%.0f"):
             v = s.get(m + "_mean")
             return fmt % v if v is not None else "-"
-        print("%-34s %5d %9s %8s %8s %8s %8s %8s %8s" % (
+        print("%-34s %5d %9s %8s %8s %8s %8s %8s %8s %8s" % (
             s["name"], s["reps"], f("throughput"), f("lat_p50"), f("lat_p99"),
             f("u0_allowed_mean", "%.1f"), f("over_admit_mean", "%.1f"),
-            f("false_rejects_per_s", "%.1f"), f("convergence_ms")))
+            f("false_rejects_per_s", "%.1f"), f("errors_per_s", "%.1f"), f("convergence_ms")))
 
     make_plots(runs, summary, os.path.join(results, "plots"))
     return 0

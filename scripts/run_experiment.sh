@@ -197,6 +197,7 @@ event reset
 
 LG_ARGS="'$CFG' $USERS $RATE $DURATION $PATTERN '$OUT/loadgen.csv' $LIMIT --workers $WORKERS"
 [ "$LG_CSV" = 1 ] || LG_ARGS="$LG_ARGS --no-csv"
+[ "$FAULT" = crash_gw ] && LG_ARGS="$LG_ARGS --failover"	# clients retry on the live gateways
 TIMECMD=""
 [ -x /usr/bin/time ] && TIMECMD="/usr/bin/time -f loadgen_cpu_percent=%P"
 
