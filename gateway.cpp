@@ -16,13 +16,13 @@
 //                 gateway (gossip follows). Same idea as PA3's identity message.
 //   <port> + 100  control port, one text command per connection:
 //                   drop <peer_id> | undrop <peer_id> | delay <peer_id> <ms>
-//                   status | time
+//                   status | time | reset-stats
 //                 (use ./ctl, or e.g. `echo status | nc host port`)
 //
 // Logging (all buffered in memory, written on Ctrl-C / SIGTERM):
 //   log_csv       one row per decision: timestamp_ms,node_id,user_id,allowed,latency_us
 //   --trace-user  every 10 ms, this node's value() for that user in the current
-//                 window: timestamp_ms,node_id,window_id,value
+//                 and previous window (two rows): timestamp_ms,node_id,window_id,value
 //                 (file: --trace-csv, default trace_<my_id>.csv; gossip mode only)
 
 #include <atomic>
@@ -213,6 +213,17 @@ static std::string HandleCommand(const std::string &line, const Gateway *gw) {
 		if (gw->agent) out << gw->agent->Status();
 		return out.str();
 	}
+	if (cmd == "reset-stats") {
+		// Called by the experiment script right before the load starts, so
+		// connection failures during startup don't count. Decisions already in
+		// the CSV log are kept (they carry timestamps).
+		g_allowed = 0;
+		g_rejected = 0;
+		g_errors = 0;
+		if (gw->agent) gw->agent->ResetStats();
+		std::cout << "control: reset-stats at " << WallMs() << std::endl;
+		return "ok: stats reset\n";
+	}
 	if (cmd == "drop" || cmd == "undrop" || cmd == "delay") {
 		if (!gw->agent) return "error: fault injection only applies to gossip mode\n";
 		int peer = -1, ms = 0;
@@ -233,7 +244,7 @@ static std::string HandleCommand(const std::string &line, const Gateway *gw) {
 		std::cout << "control: " << line << std::endl;
 		return out.str();
 	}
-	return "error: unknown command '" + line + "' (drop|undrop|delay|status|time)\n";
+	return "error: unknown command '" + line + "' (drop|undrop|delay|status|time|reset-stats)\n";
 }
 
 static void RunControlServer(ServerSocket *server, const Gateway *gw) {
@@ -273,12 +284,17 @@ static void RunTrace(const Gateway *gw, int user) {
 		next += kTraceIntervalMs * 1000;
 		long long now = MonoUs();
 		if (next > now) std::this_thread::sleep_for(std::chrono::microseconds(next - now));
-		TraceEntry e;
-		e.timestamp_ms = WallMs();
-		e.window = e.timestamp_ms / 1000;
-		e.value = gw->store->Value(user, e.window);
+		// Log the current AND the previous window: gossip keeps converging on
+		// the previous window after it ends, and that is what we measure.
+		long long ts = WallMs();
 		std::lock_guard<std::mutex> lock(g_trace_mtx);
-		g_trace.push_back(e);
+		for (long long w = ts / 1000 - 1; w <= ts / 1000; w++) {
+			TraceEntry e;
+			e.timestamp_ms = ts;
+			e.window = w;
+			e.value = gw->store->Value(user, w);
+			g_trace.push_back(e);
+		}
 	}
 }
 

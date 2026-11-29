@@ -19,7 +19,7 @@
 int main(int argc, char *argv[]) {
 	if (argc < 4) {
 		std::cerr << "usage: " << argv[0] << " <host> <control_port> <command...>\n"
-			"  commands: drop <peer_id> | undrop <peer_id> | delay <peer_id> <ms> | status | time"
+			"  commands: drop <peer_id> | undrop <peer_id> | delay <peer_id> <ms> | status | time | reset-stats"
 			<< std::endl;
 		return 1;
 	}

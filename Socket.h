@@ -13,6 +13,7 @@ class Socket {
 protected:
 	int fd_;
 	bool is_initialized_;
+	int last_errno_;	// errno of the last failure (0 = peer closed the connection)
 
 private:
 	int nagle_;
@@ -30,6 +31,10 @@ public:
 	// Make Recv fail (and close the socket) if no data arrives within ms.
 	// 0 = wait forever (the default).
 	int SetRecvTimeout(int ms);
+
+	// Why the last Send/Recv/Init failed: an errno value (EAGAIN = timed out,
+	// ECONNREFUSED, ...), or 0 if the other side closed the connection.
+	int LastError() const { return last_errno_; }
 
 	void Close();
 };

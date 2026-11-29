@@ -3,7 +3,8 @@ gateway
 loadgen
 central
 tests
-*.csv
-results/
 ctl
 skew
+*.csv
+results*/
+__pycache__/

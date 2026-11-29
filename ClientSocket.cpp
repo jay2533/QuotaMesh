@@ -1,5 +1,7 @@
+#include <errno.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/time.h>
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -15,8 +17,18 @@ int ClientSocket::Init(std::string ip, int port, int timeout_ms) {
 	struct sockaddr_in addr;
 	fd_ = socket(AF_INET, SOCK_STREAM, 0);
 	if (fd_ < 0) {
+		last_errno_ = errno;
 		perror("ERROR: failed to create a socket");
 		return 0;
+	}
+
+	if (timeout_ms > 0) {
+		// On Linux, SO_SNDTIMEO also bounds connect(): it fails with
+		// EINPROGRESS instead of waiting ~2 minutes for SYN retries.
+		struct timeval tv;
+		tv.tv_sec = timeout_ms / 1000;
+		tv.tv_usec = (timeout_ms % 1000) * 1000;
+		setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 	}
 
 	memset(&addr, '\0', sizeof(addr));
@@ -25,7 +37,8 @@ int ClientSocket::Init(std::string ip, int port, int timeout_ms) {
 	addr.sin_port = htons(port);
 
 	if ((connect(fd_, (struct sockaddr *) &addr, sizeof(addr))) < 0) {
-		close(fd_);  
+		last_errno_ = errno;	// ECONNREFUSED, or EINPROGRESS if the timeout hit
+		close(fd_);
 		return 0;
 	}
 

@@ -1,0 +1,4 @@
+# Keep LF everywhere: these files are built and run on Linux (Khoury).
+# A shell script with CRLF line endings fails there with "$'\r': command not found".
+* text=auto eol=lf
+*.png binary

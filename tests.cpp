@@ -414,6 +414,70 @@ static void TestDeltaOnlyChangedUsers() {
 	CHECK(d.size() == 1 && d[0].window == 101);
 }
 
+static void TestNoEcho() {
+	// I am gateway 0 of 3. Peer 1 sends me a counter.
+	CrdtStore s(3);
+	GCounter from1(3); from1.Set(1, 5);
+	CHECK(s.Merge(7, 100, from1, 1));
+
+	std::vector<CrdtStore::Delta> d;
+	s.ChangedSince(0, 99, d, 1);
+	CHECK(d.empty());						// not echoed back to peer 1...
+	s.ChangedSince(0, 99, d, 2);
+	CHECK(d.size() == 1 && d[0].counter.Get(1) == 5);	// ...but forwarded to peer 2
+	s.ChangedSince(0, 99, d);
+	CHECK(d.size() == 1);					// for_index -1: any change
+
+	// A local increment is news to everyone, including peer 1.
+	uint64_t wm1 = s.Version();				// pretend peer 1 is up to date now
+	s.Increment(7, 100, 0);
+	s.ChangedSince(wm1, 99, d, 1);
+	CHECK(d.size() == 1 && d[0].counter.Get(0) == 1 && d[0].counter.Get(1) == 5);
+}
+
+static void TestNoEchoKeepsUnsentLocalChange() {
+	// The case a single "last changed by" field would get wrong: my local
+	// increment has not been sent to peer 1 yet when peer 1's update arrives.
+	// The counter must still go to peer 1, or peer 1 never learns my +1.
+	CrdtStore s(3);
+	uint64_t wm1 = s.Version();				// last exchange with peer 1
+	s.Increment(7, 100, 0);					// local, unsent
+	GCounter from1(3); from1.Set(1, 5);
+	CHECK(s.Merge(7, 100, from1, 1));		// merge from peer 1 on top
+
+	std::vector<CrdtStore::Delta> d;
+	s.ChangedSince(wm1, 99, d, 1);
+	CHECK(d.size() == 1);
+	if (d.size() == 1) CHECK(d[0].counter.Get(0) == 1 && d[0].counter.Get(1) == 5);
+}
+
+static void TestNoEchoTwoGateways() {
+	// Full push-pull between A (index 0) and B (index 1), as the agent does it.
+	CrdtStore a(2), b(2);
+	uint64_t a_wm_b = 0, b_wm_a = 0;		// watermarks
+	for (int i = 0; i < 3; i++) a.Increment(1, 100, 0);
+	b.Increment(2, 100, 1);
+
+	std::vector<CrdtStore::Delta> d;
+	// Round 1: A -> B, then B -> A.
+	uint64_t snap = a.ChangedSince(a_wm_b, 99, d, 1);
+	CHECK(d.size() == 1);
+	for (size_t i = 0; i < d.size(); i++) b.Merge(d[i].user, d[i].window, d[i].counter, 0);
+	a_wm_b = snap;
+	snap = b.ChangedSince(b_wm_a, 99, d, 0);
+	CHECK(d.size() == 1 && d[0].user == 2);	// only B's own news, not A's user 1
+	for (size_t i = 0; i < d.size(); i++) a.Merge(d[i].user, d[i].window, d[i].counter, 1);
+	b_wm_a = snap;
+
+	// Round 2, nothing changed locally: both deltas are empty (no echo).
+	a.ChangedSince(a_wm_b, 99, d, 1);
+	CHECK(d.empty());
+	b.ChangedSince(b_wm_a, 99, d, 0);
+	CHECK(d.empty());
+	CHECK(a.Value(1, 100) == 3 && b.Value(1, 100) == 3);
+	CHECK(a.Value(2, 100) == 1 && b.Value(2, 100) == 1);
+}
+
 int main() {
 	TestCheckRequestRoundTrip();
 	TestCheckResponseRoundTrip();
@@ -437,6 +501,9 @@ int main() {
 	TestStoreTryAcquire();
 	TestMergeReceivedIntoStore();
 	TestDeltaOnlyChangedUsers();
+	TestNoEcho();
+	TestNoEchoKeepsUnsentLocalChange();
+	TestNoEchoTwoGateways();
 
 	if (failures == 0) {
 		std::cout << "ALL TESTS PASSED" << std::endl;

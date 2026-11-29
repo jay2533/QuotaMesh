@@ -60,12 +60,29 @@ public:
 
 	std::string Status();	// one line per peer, for the "status" command
 	std::string Summary();	// totals, printed at shutdown
+	void ResetStats();		// zero all counters (not watermarks or faults)
+
+	// Why an exchange we started failed.
+	enum FailReason {
+		kFailBackoff = 0,		// skipped: peer failed < 1 s ago
+		kFailConnectRefused,	// connect(): nothing listening (peer process dead)
+		kFailConnectTimeout,	// connect(): no answer within the timeout (host down / partitioned)
+		kFailConnectOther,		// connect(): other error (e.g. host unreachable)
+		kFailSendError,			// send failed or timed out
+		kFailRecvTimeout,		// no reply within the timeout
+		kFailRecvClosed,		// peer closed the connection
+		kFailRecvError,			// other recv error (e.g. connection reset)
+		kFailBadBatch,			// reply was malformed (configs differ?)
+		kNumFailReasons
+	};
+	static const char *FailReasonName(int r);
 
 	int GossipMs() const { return gossip_ms_; }
 
 private:
 	struct Peer {
 		NodeInfo info;
+		int index;			// gateway index = G-Counter slot
 		std::atomic<bool> drop;
 		std::atomic<int> delay_ms;
 
@@ -82,6 +99,7 @@ private:
 		std::atomic<long long> exchanges_ok, exchanges_failed, rounds_dropped;
 		std::atomic<long long> batches_sent, entries_sent, bytes_sent;
 		std::atomic<long long> entries_received, entries_changed;
+		std::atomic<long long> failures[kNumFailReasons];
 
 		Peer();
 	};
@@ -102,14 +120,20 @@ private:
 	// true, send no counters and tell p its batch was thrown away (drop).
 	// Returns false on a send error. *snapshot_version is set on success.
 	bool SendDeltas(Socket *s, Peer &p, bool discarded, uint64_t *snapshot_version);
+	// Classify the error of a failed Init / Recv on s.
+	static int ClassifyConnect(const Socket &s);
+	static int ClassifyRecv(const Socket &s);
 	// Receive one batch from p into out. *discarded = p told us it threw our
 	// batch away. Returns false on error / bad batch.
-	bool RecvBatch(Socket *s, Peer &p, std::vector<GossipMessage> &out, bool *discarded);
+	// *bad = the batch was malformed (vs. a socket error).
+	bool RecvBatch(Socket *s, Peer &p, std::vector<GossipMessage> &out, bool *discarded,
+		bool *bad);
 	void MergeBatch(Peer &p, const std::vector<GossipMessage> &batch);
 
 	void Run();
 	void ExchangeWith(Peer &p);
-	bool Connect(Peer &p);
+	bool Connect(Peer &p, int *reason);
+	void RecordFailure(Peer &p, int reason);
 };
 
 #endif

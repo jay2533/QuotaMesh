@@ -15,7 +15,7 @@
 #include <sys/ioctl.h>
 #include <sys/types.h>
 
-Socket::Socket() : is_initialized_(false), nagle_(NAGLE_ON) { }
+Socket::Socket() : is_initialized_(false), last_errno_(0), nagle_(NAGLE_ON) { }
 
 Socket::~Socket() {
 	if (is_initialized_) {
@@ -30,6 +30,7 @@ int Socket::Send(char *buffer, int size, int flags) {
 	while (size > 0) {
 		bytes_written = send(fd_, buffer + offset, size, flags | MSG_NOSIGNAL);
 		if (bytes_written < 0) {
+			last_errno_ = errno;	// save before Close() can overwrite it
 			/*
 			if (errno == EAGAIN || errno == EWOULDBLOCK) {
 				perror("ERROR: send retry");
@@ -52,6 +53,7 @@ int Socket::Recv(char *buffer, int size, int flags) {
 	while (size > 0) {
 		bytes_read = recv(fd_, buffer + offset, size, flags);
 		if (bytes_read <= 0) {
+			last_errno_ = (bytes_read == 0) ? 0 : errno;	// 0 = orderly close
 			/*
 			if (errno == EAGAIN || errno == EWOULDBLOCK) {
 				//perror("ERROR: recv retry");

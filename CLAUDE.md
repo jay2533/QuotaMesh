@@ -39,6 +39,11 @@ A gossip-based distributed rate limiter (CS 6650 course project).
 - Single `Makefile`. Required targets: `gateway`, `central`, `loadgen`, `tests` (plus tools `ctl`, `skew`).
 - Flags: `-std=c++11 -O2 -Wall`, link with `-pthread`.
 
+## Experiments (Step 4)
+- `hosts.txt` lists machines; `scripts/gen_config.sh` makes the config for a given N.
+- `scripts/run_experiment.sh` runs one rep (SSH to gateways, faults, clean shutdown) into `results/<name>/rep<k>/`; `scripts/run_all.sh` runs the matrix; `scripts/analyze.py` writes `results/summary.csv` and `results/plots/`.
+- Run everything from the central/loadgen machine (linux-079). Home directory is shared, so outputs land directly in `results/`.
+
 ## Code style
 - Keep code simple and readable. The author must be able to explain every design choice in interviews — prefer the obvious approach over clever tricks, and note the reasoning for non-obvious choices in brief comments.
 

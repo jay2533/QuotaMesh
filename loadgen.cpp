@@ -1,6 +1,10 @@
 // QuotaMesh load generator.
 //
 //   ./loadgen <config_file> <num_users> <rate_per_user> <duration_sec> <pattern> <out_csv> [limit]
+//             [--workers W] [--no-csv]
+//
+//   --no-csv: don't write out_csv (throughput runs: millions of rows); the
+//             summary still reports counts, rate and latency percentiles.
 //
 // pattern:
 //   uniform - every user sends rate_per_user req/s; each request goes to a
@@ -12,7 +16,7 @@
 //   [limit] defaults to 100 and must match the gateways' limit.
 //
 // Design:
-//   - A fixed pool of worker threads (at most kMaxWorkers). Users are assigned
+//   - A fixed pool of worker threads (at most W, default 32). Users are assigned
 //     round-robin to workers; in skewed mode user 0 gets a worker of its own.
 //   - Each worker opens one TCP connection to every gateway and sends its
 //     requests evenly spaced in time, cycling through its users, so each user
@@ -41,8 +45,8 @@
 
 // Each worker is synchronous, so its max rate is 1 / latency. 32 workers at
 // ~312 req/s each covers 10k req/s even if latency approaches 3 ms (central
-// mode adds a second network hop).
-static const int kMaxWorkers = 32;
+// mode adds a second network hop). Throughput tests raise it with --workers.
+static const int kDefaultWorkers = 32;
 
 struct Record {
 	long long timestamp_ms;	// wall clock when the request was sent
@@ -141,9 +145,9 @@ static bool ByTime(const Record &a, const Record &b) {
 }
 
 int main(int argc, char *argv[]) {
-	if (argc != 7 && argc != 8) {
+	if (argc < 7) {
 		std::cerr << "usage: " << argv[0] << " <config_file> <num_users> <rate_per_user>"
-			" <duration_sec> <pattern> <out_csv> [limit]" << std::endl;
+			" <duration_sec> <pattern> <out_csv> [limit] [--workers W] [--no-csv]" << std::endl;
 		std::cerr << "  pattern: uniform | skewed | hot   (limit used by skewed/hot, default 100)" << std::endl;
 		return 1;
 	}
@@ -153,7 +157,20 @@ int main(int argc, char *argv[]) {
 	int duration = atoi(argv[4]);
 	std::string pattern = argv[5];
 	std::string out_csv = argv[6];
-	int limit = (argc == 8) ? atoi(argv[7]) : 100;
+	int limit = 100;
+	int max_workers = kDefaultWorkers;
+	bool write_csv = true;
+	for (int i = 7; i < argc; i++) {
+		std::string a = argv[i];
+		if (a == "--workers" && i + 1 < argc) max_workers = atoi(argv[++i]);
+		else if (a == "--no-csv") write_csv = false;
+		else if (a.compare(0, 2, "--") != 0 && i == 7) limit = atoi(argv[i]);
+		else { std::cerr << "ERROR: bad argument '" << a << "'" << std::endl; return 1; }
+	}
+	if (max_workers <= 0) {
+		std::cerr << "ERROR: --workers must be > 0" << std::endl;
+		return 1;
+	}
 
 	if (num_users <= 0 || rate <= 0 || duration <= 0 || limit <= 0) {
 		std::cerr << "ERROR: num_users, rate_per_user, duration_sec, limit must be > 0" << std::endl;
@@ -186,7 +203,7 @@ int main(int argc, char *argv[]) {
 		first_normal_user = 1;
 	}
 	int num_normal = num_users - first_normal_user;
-	int normal_workers = std::min(kMaxWorkers, num_normal);
+	int normal_workers = std::min(max_workers, num_normal);
 	for (int i = 0; i < normal_workers; i++) {
 		Worker w;
 		w.rate_per_user = rate;
@@ -225,20 +242,30 @@ int main(int argc, char *argv[]) {
 	}
 	std::sort(all.begin(), all.end(), ByTime);
 
-	std::ofstream out(out_csv.c_str());
-	if (!out) {
-		std::cerr << "ERROR: cannot write " << out_csv << std::endl;
-		return 1;
-	}
-	out << "timestamp_ms,gateway_id,user_id,allowed,latency_us\n";
 	long long allowed = 0, rejected = 0, errors = 0;
+	std::vector<long long> latencies;	// of answered requests only
+	latencies.reserve(all.size());
 	for (size_t i = 0; i < all.size(); i++) {
 		const Record &r = all[i];
-		out << r.timestamp_ms << ',' << r.gateway_id << ',' << r.user_id << ','
-			<< r.allowed << ',' << r.latency_us << '\n';
 		if (r.allowed == 1) allowed++;
 		else if (r.allowed == 0) rejected++;
 		else errors++;
+		if (r.allowed != -1) latencies.push_back(r.latency_us);
+	}
+	std::sort(latencies.begin(), latencies.end());
+
+	if (write_csv) {
+		std::ofstream out(out_csv.c_str());
+		if (!out) {
+			std::cerr << "ERROR: cannot write " << out_csv << std::endl;
+			return 1;
+		}
+		out << "timestamp_ms,gateway_id,user_id,allowed,latency_us\n";
+		for (size_t i = 0; i < all.size(); i++) {
+			const Record &r = all[i];
+			out << r.timestamp_ms << ',' << r.gateway_id << ',' << r.user_id << ','
+				<< r.allowed << ',' << r.latency_us << '\n';
+		}
 	}
 
 	double target = rate * num_normal + (has_hot_user ? 3.0 * limit : 0.0);
@@ -246,6 +273,12 @@ int main(int argc, char *argv[]) {
 		<< " req/s, target " << target << ")" << std::endl;
 	std::cout << "allowed " << allowed << ", rejected " << rejected
 		<< ", errors " << errors << std::endl;
-	std::cout << "wrote " << out_csv << std::endl;
+	if (!latencies.empty()) {
+		std::cout << "latency_us p50 " << latencies[latencies.size() / 2]
+			<< " p99 " << latencies[(size_t) (latencies.size() * 0.99)]
+			<< " max " << latencies.back() << std::endl;
+	}
+	// Printed last: the experiment scripts wait for this line.
+	std::cout << "wrote " << (write_csv ? out_csv : std::string("(no csv)")) << std::endl;
 	return 0;
 }
