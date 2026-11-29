@@ -152,7 +152,7 @@ STARTED=1
 
 if [ "$MODE" = central ]; then
 	CLOG=""; [ "$GW_LOG" = 1 ] && CLOG="$OUT/central_srv.csv"
-	on_host "$CENTRAL_HOST" "cd '$ROOT' && nohup '$ROOT/central' '$CFG' $LIMIT $CLOG > '$OUT/central_srv.out' 2>&1 < /dev/null &"
+	on_host "$CENTRAL_HOST" "cd '$ROOT' && (nohup '$ROOT/central' '$CFG' $LIMIT $CLOG > '$OUT/central_srv.out' 2>&1 < /dev/null &)"
 	for ((t = 0; t < 50; t++)); do port_open "$CENTRAL_HOST" "$CENTRAL_PORT" && break; sleep 0.2; done
 	if ! port_open "$CENTRAL_HOST" "$CENTRAL_PORT"; then
 		log "ERROR: central did not start on $CENTRAL_HOST:$CENTRAL_PORT (see central_srv.out)"
@@ -166,7 +166,7 @@ for ((i = 0; i < N; i++)); do
 	if [ "$MODE" = gossip ]; then
 		ARGS="$ARGS --gossip-ms $GOSSIP_MS --trace-user 0 --trace-csv '$OUT/trace$i.csv'"
 	fi
-	on_host "${GW_HOST[$i]}" "cd '$ROOT' && nohup '$ROOT/gateway' $ARGS > '$OUT/gw$i.out' 2>&1 < /dev/null &"
+	on_host "${GW_HOST[$i]}" "cd '$ROOT' && (nohup '$ROOT/gateway' $ARGS > '$OUT/gw$i.out' 2>&1 < /dev/null &)"
 done
 
 # Wait until every control port answers.
