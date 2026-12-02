@@ -2,3 +2,4 @@
 # A shell script with CRLF line endings fails there with "$'\r': command not found".
 * text=auto eol=lf
 *.png binary
+CLAUDE.md export-ignore

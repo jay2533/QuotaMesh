@@ -1,6 +1,6 @@
 #!/bin/bash
-# Run the full QuotaMesh experiment matrix. Run on linux-079 from the project
-# folder, ideally inside tmux/screen (it takes hours):
+# Run the full QuotaMesh experiment matrix. Run it on the "central" machine of
+# hosts.txt, ideally inside tmux/screen (it takes hours):
 #
 #   scripts/run_all.sh [duration_s]          (default 60)
 #
@@ -18,9 +18,12 @@
 # Environment (defaults): REPS=3  TP_RATES="10 20 40 80 160"  TP_WORKERS=64
 #   TP_DURATION=<duration>  OVERHEAD_S=15 (per-run startup/shutdown, for the
 #   time estimate)  RESULTS=<project>/results  HOSTS=<project>/hosts.txt
+#   BASE_PORT=21300 (first port of the generated configs, see gen_config.sh)
 
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BASE_PORT=${BASE_PORT:-21300}
+export BASE_PORT
 D=${1:-${DURATION:-60}}
 REPS=${REPS:-3}
 TP_RATES=${TP_RATES:-"10 20 40 80 160"}

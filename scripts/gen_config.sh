@@ -8,7 +8,9 @@
 # host, port BASE_PORT+50. Ports are unique per gateway, so a host may appear
 # more than once (useful for testing on one machine).
 #
-# Environment: HOSTS (default <project>/hosts.txt), BASE_PORT (default 21300)
+# Environment: HOSTS (default <project>/hosts.txt), BASE_PORT (default 21300).
+# Every experiment script builds its config through this file, so setting
+# BASE_PORT (e.g. BASE_PORT=23000 scripts/reproduce.sh quick) moves all ports.
 
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,6 +24,11 @@ fi
 N=$1
 OUT=$2
 
+# Ports used: BASE_PORT .. BASE_PORT+150 (gateways, central, control ports).
+if ! [[ "$BASE_PORT" =~ ^[0-9]+$ ]] || [ "$BASE_PORT" -lt 1024 ] || [ "$BASE_PORT" -gt 65000 ]; then
+	echo "ERROR: BASE_PORT=$BASE_PORT must be a number in 1024..65000" >&2
+	exit 1
+fi
 if [ ! -f "$HOSTS" ]; then
 	echo "ERROR: hosts file $HOSTS not found" >&2
 	exit 1

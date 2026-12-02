@@ -102,7 +102,9 @@ Config.*, DecisionLog.*, Shutdown.*, TimeUtil.h   Config parsing, CSV logs, clea
 tests.cpp              Unit tests
 configs/               Sample configs: 1 and 4 gateways on localhost, 4 on the cluster
 hosts.txt              Machines used by the experiment scripts
-scripts/               gen_config.sh, run_experiment.sh, run_all.sh, analyze.py
+scripts/               gen_config.sh, run_experiment.sh, run_all.sh, analyze.py,
+                       preflight.sh (setup checks), reproduce.sh (one-command reproduction)
+INSTALL_KHOURY.md      Step-by-step setup and reproduction on the Khoury cluster
 final_results/         summary.csv, runs.csv and plots from the 147-run matrix
 ```
 
@@ -151,6 +153,18 @@ python3 scripts/analyze.py      # writes results/summary.csv, results/runs.csv, 
 ```
 
 Each run writes to `results/<name>/rep<k>/`: the config, events, loadgen and gateway logs, gossip traces, and a `DONE` marker.
+
+## Reproducing the results
+
+[`INSTALL_KHOURY.md`](INSTALL_KHOURY.md) walks through everything from a fresh Khoury account: login, unzip, build, SSH keys and host keys, choosing machines in `hosts.txt`, matplotlib, tmux, troubleshooting, and the command behind each experiment in the report. In short, on the `central` machine of `hosts.txt`:
+
+```bash
+bash scripts/preflight.sh            # PASS/FAIL per check: SSH, shared folder, build, tests, ports, leftovers, disk
+bash scripts/reproduce.sh quick      # make + tests + preflight + whole matrix (1 rep, 10 s) + analysis, ~20-30 min -> results_quick/
+bash scripts/reproduce.sh full       # same with 3 reps of 60 s, the report's setup, ~3.5 h -> results/
+```
+
+Both are resumable (rerun the same command after an interruption). All generated configs use ports from `BASE_PORT` (default 21300), so `BASE_PORT=23000 bash scripts/reproduce.sh quick` avoids port conflicts with other users.
 
 ## Limitations and future work
 

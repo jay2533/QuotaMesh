@@ -1,6 +1,7 @@
 #!/bin/bash
-# Run one QuotaMesh experiment (one repetition). Run it on the central/loadgen
-# machine (linux-079); gateways and central are started over SSH.
+# Run one QuotaMesh experiment (one repetition). Run it on the "central" machine
+# of hosts.txt (the load generator runs here); gateways and central are started
+# over SSH.
 #
 #   scripts/run_experiment.sh <name> <mode> <N> <pattern> <gossip_ms> <duration_s> <rep> [fault]
 #
@@ -31,7 +32,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 usage() {
-	sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+	sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
 	exit 2
 }
 [ $# -ge 7 ] && [ $# -le 8 ] || usage

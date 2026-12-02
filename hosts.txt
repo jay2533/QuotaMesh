@@ -3,6 +3,8 @@
 #              experiment scripts on this machine
 #   gateway  - gateway i of an N-node run goes on the i-th gateway line
 # Add more gateway lines (e.g. linux-080..083) to enable the N=8 runs.
+# These are the machines used for the report; replace any that are down or
+# busy (INSTALL_KHOURY.md, step 5), then check with: bash scripts/preflight.sh
 central linux-079.khoury.northeastern.edu
 gateway linux-075.khoury.northeastern.edu
 gateway linux-076.khoury.northeastern.edu

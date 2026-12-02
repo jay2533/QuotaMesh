@@ -1,7 +1,18 @@
-# Copy the project from this Windows laptop to the Khoury cluster: tar it up
-# (without .git, objects and CSVs), scp it to linux-075, unpack it into
-# ~/cs6650/QuotaMesh, and strip any CRLF line endings from the configs.
-cd C:\Users\parik\OneDrive\Desktop\BSDS\QuotaMesh
-tar -cf ..\qm.tar --exclude=.git --exclude=*.o --exclude=*.csv .
-scp ..\qm.tar jayparikh25@linux-075.khoury.northeastern.edu:~/cs6650/
-ssh jayparikh25@linux-075.khoury.northeastern.edu "mkdir -p ~/cs6650/QuotaMesh && tar -xf ~/cs6650/qm.tar -C ~/cs6650/QuotaMesh && sed -i 's/\r$//' ~/cs6650/QuotaMesh/configs/*.txt"
+# Copy the project from a Windows laptop to the Khoury cluster: tar it up
+# (without .git, objects and CSVs), scp it to a Khoury machine, unpack it into
+# ~/<Dest> (your home directory is shared by all Khoury Linux machines), and
+# strip any CRLF line endings from the configs.
+#
+#   .\deploy.ps1 -User <your-username> [-Server login.khoury.northeastern.edu] [-Dest QuotaMesh]
+#
+# Graders do not need this: use the submission zip and INSTALL_KHOURY.md.
+param(
+	[Parameter(Mandatory = $true)][string]$User,
+	[string]$Server = "login.khoury.northeastern.edu",
+	[string]$Dest = "QuotaMesh"	# relative to your home directory on the cluster
+)
+Set-Location $PSScriptRoot
+$tar = Join-Path (Split-Path $PSScriptRoot -Parent) "qm.tar"
+tar -cf $tar --exclude=.git --exclude=*.o --exclude=*.csv .
+scp $tar "${User}@${Server}:~/qm.tar"
+ssh "${User}@${Server}" "mkdir -p ~/$Dest && tar -xf ~/qm.tar -C ~/$Dest && sed -i 's/\r$//' ~/$Dest/configs/*.txt"
