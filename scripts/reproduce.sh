@@ -45,7 +45,11 @@ NFIXED=19
 NRUNS=$(((NFIXED + 30) * REPS))
 EST=$((NRUNS * (D + 25)))
 echo "QuotaMesh reproduce ($MODE): $REPS rep(s), ${D} s per run, up to $NRUNS runs"
-echo "  estimated time: about $(fmt $EST) (less if the throughput sweep stops early)"
+if [ "$MODE" = quick ]; then
+	echo "  estimated time: about 15-30 minutes (14 min on the report's machines)"
+else
+	echo "  estimated time: about $(fmt $EST) (less if the throughput sweep stops early)"
+fi
 echo "  results: $RESULTS    hosts: $HOSTS    base port: $BASE_PORT"
 echo "  log of this script: $LOG"
 if [ "$MODE" = full ] && [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ]; then

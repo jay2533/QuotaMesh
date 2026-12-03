@@ -2,13 +2,30 @@
 
 These steps start from nothing: a Khoury account and the submission zip. Every command is meant to be copied as-is, except `<your-username>` (your Khoury login name) and machine names you choose in step 5. Nothing depends on a particular folder: the scripts find the project from their own location.
 
+## Quick start
+
+Logged in to a Khoury Linux machine ([section 1](#1-log-in)) with `QuotaMesh.zip` copied to your home directory ([section 2](#2-copy-and-unzip-the-code)), run:
+
+1. Unzip anywhere under your home directory ([section 2](#2-copy-and-unzip-the-code)): `mkdir -p ~/anywhere && cd ~/anywhere && unzip ~/QuotaMesh.zip`
+2. Enter the project folder ([section 2](#2-copy-and-unzip-the-code)): `cd QuotaMesh`
+3. Build and run the unit tests ([section 3](#3-build-and-run-the-unit-tests)): `make && ./tests`
+4. Create a passwordless SSH key ([section 4, 4a](#4-one-time-ssh-setup-passwordless-key)): `ls ~/.ssh/id_ed25519.pub 2> /dev/null || ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519`
+5. Authorize it ([section 4, 4b](#4-one-time-ssh-setup-passwordless-key)): `cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys ~/.ssh/id_ed25519`
+6. Pick five free machines and edit `hosts.txt` ([section 5](#5-pick-machines-edit-hoststxt-and-accept-host-keys)): `nano hosts.txt`
+7. Accept their host keys ([section 5, 5a](#5-pick-machines-edit-hoststxt-and-accept-host-keys)): `for h in $(awk '!/^#/ && NF { print $2 }' hosts.txt | sort -u); do ssh -o StrictHostKeyChecking=accept-new "$h" hostname; done`
+8. Start tmux ([section 7](#7-use-tmux-for-long-runs)): `tmux new -s qm`
+9. Check the setup ([section 8](#8-preflight-check)): `bash scripts/preflight.sh`
+10. Run the quick reproduction ([section 9](#9-reproduce-quick-check-then-the-full-matrix)): `bash scripts/reproduce.sh quick`
+
+Results appear in `results_quick/`: `summary.csv`, `runs.csv` and `plots/` (the full run, `bash scripts/reproduce.sh full`, writes to `results/`).
+
 Contents:
 
 1. [Log in](#1-log-in)
 2. [Copy and unzip the code](#2-copy-and-unzip-the-code)
 3. [Build and run the unit tests](#3-build-and-run-the-unit-tests)
-4. [One-time SSH setup](#4-one-time-ssh-setup-passwordless-keys-and-host-keys)
-5. [Pick machines: edit hosts.txt](#5-pick-machines-edit-hoststxt)
+4. [One-time SSH setup: passwordless key](#4-one-time-ssh-setup-passwordless-key)
+5. [Pick machines: edit hosts.txt and accept host keys](#5-pick-machines-edit-hoststxt-and-accept-host-keys)
 6. [Install matplotlib (optional, for plots)](#6-install-matplotlib-optional-for-plots)
 7. [Use tmux for long runs](#7-use-tmux-for-long-runs)
 8. [Preflight check](#8-preflight-check)
@@ -70,7 +87,7 @@ ALL TESTS PASSED
 
 If `make` says `Nothing to be done`, it is already built. To rebuild from scratch: `make clean && make`.
 
-## 4. One-time SSH setup: passwordless keys and host keys
+## 4. One-time SSH setup: passwordless key
 
 The experiment scripts start gateways on the other machines with `ssh -o BatchMode=yes`. BatchMode never asks for a password or a "yes/no" host-key prompt: it **fails** instead, so without this setup the runs fail.
 
@@ -91,27 +108,11 @@ chmod 600 ~/.ssh/id_ed25519
 
 (The `chmod`s matter: `sshd` ignores `authorized_keys` if the folder or file is writable by others.)
 
-**4c. Accept the host key of every machine in `hosts.txt`, by the exact full name used there.** `known_hosts` entries are per name, so accepting `linux-075` does not cover `linux-075.khoury.northeastern.edu`. Do this **after** step 5 (and again whenever you add a machine to `hosts.txt`):
-
-```bash
-for h in $(awk '!/^#/ && NF { print $2 }' hosts.txt | sort -u); do
-    ssh -o StrictHostKeyChecking=accept-new "$h" hostname
-done
-```
-
-Each line must print a hostname without asking for a password. `accept-new` adds unknown keys automatically but still refuses a key that *changed* (see Troubleshooting).
-
-**4d. Check:** this must print each hostname with no prompt at all:
-
-```bash
-for h in $(awk '!/^#/ && NF { print $2 }' hosts.txt | sort -u); do
-    ssh -o BatchMode=yes -o ConnectTimeout=5 "$h" hostname
-done
-```
-
 If your key has a passphrase you want to keep, run `eval "$(ssh-agent)"; ssh-add` inside the tmux session (step 7) before starting the runs.
 
-## 5. Pick machines: edit hosts.txt
+The host keys of the machines are accepted at the end of step 5, after you have chosen them in `hosts.txt`.
+
+## 5. Pick machines: edit hosts.txt and accept host keys
 
 `hosts.txt` lists the machines, one per line, `<role> <full hostname>`:
 
@@ -140,7 +141,25 @@ for n in $(seq 71 90); do
 done
 ```
 
-Pick machines that print `up` with a low load (well below the number of cores). Not every number in the range exists. Then edit `hosts.txt` (`nano hosts.txt`), and run step 4c again for the new names.
+Pick machines that print `up` with a low load (well below the number of cores). Not every number in the range exists. Then edit `hosts.txt` (`nano hosts.txt`).
+
+**5a. Accept the host key of every machine in `hosts.txt`, by the exact full name used there.** `known_hosts` entries are per name, so accepting `linux-075` does not cover `linux-075.khoury.northeastern.edu`. Do this after editing `hosts.txt` (and again whenever you add a machine to it):
+
+```bash
+for h in $(awk '!/^#/ && NF { print $2 }' hosts.txt | sort -u); do
+    ssh -o StrictHostKeyChecking=accept-new "$h" hostname
+done
+```
+
+Each line must print a hostname without asking for a password. `accept-new` adds unknown keys automatically but still refuses a key that *changed* (see Troubleshooting).
+
+**5b. Check:** this must print each hostname with no prompt at all:
+
+```bash
+for h in $(awk '!/^#/ && NF { print $2 }' hosts.txt | sort -u); do
+    ssh -o BatchMode=yes -o ConnectTimeout=5 "$h" hostname
+done
+```
 
 ## 6. Install matplotlib (optional, for plots)
 
@@ -163,7 +182,8 @@ The full reproduction takes hours. If your SSH session drops, a run in a plain t
 tmux new -s qm          # start a session named qm (you are now inside it)
 # ... start the run here ...
 #     detach (leave it running):   press Ctrl-b, release, then press d
-exit                    # you can now log out; the run continues
+# after detaching you are back in your normal shell, outside tmux:
+exit                    # log out of the machine; the run keeps going inside tmux
 ```
 
 Later, **log in to the same central machine** (tmux sessions live on one machine) and reattach:
@@ -202,7 +222,7 @@ Exit status 0 means no FAIL. Fix every FAIL and rerun until it says `preflight: 
 
 One command does everything: `make`, `./tests`, preflight, the whole experiment matrix (`scripts/run_all.sh`), and the analysis (`scripts/analyze.py`). It prints its time estimate first and, at the end, where `summary.csv` and the plots are.
 
-**Quick check (about 20-30 minutes): 1 repetition, 10-second runs, into `results_quick/`.** Use it to verify that everything works:
+**Quick check, about 15-30 minutes (14 min on the report's machines): 1 repetition, 10-second runs, into `results_quick/`.** Use it to verify that everything works:
 
 ```bash
 tmux new -s qm
@@ -215,6 +235,8 @@ bash scripts/reproduce.sh quick
 tmux new -s qm          # or: tmux attach -t qm
 bash scripts/reproduce.sh full
 ```
+
+If tmux says the session already exists, use `tmux attach -t qm`.
 
 Both are **resumable**: each finished run writes a `DONE` marker and is skipped next time; an unfinished run is deleted and redone. After an interruption (Ctrl-C, lost connection, a failed run), run the same command again.
 
@@ -262,7 +284,7 @@ and writes `results/<name>/rep<rep>/`. Defaults: 1000 users, 10 requests/s per u
 | Over-admission, user spread across gateways (gossip 50 ms) | `acc_gossip_skewed_N2`, `acc_gossip_skewed_N4` | column `over` (requests above 100 per window = % of the limit); `plots/user0_per_window_skewed.png` | 3.9 (N=2), 8.9 (N=4) |
 | Over-admission and bandwidth vs gossip interval | `sweep_gossip_skewed_N4_g{10,50,100,500}` | column `over`; `gossip_bytes_per_s_mean` in `summary.csv`; `plots/overadmission_vs_interval.png` | 1.4 / 7.8 / 17 / 79 % |
 | p50 latency at 40k req/s (uniform, N=4) and latency vs load | `tp_{central,gossip}_N4_r{10,20,40,80,160}` | column `p50us` of `tp_*_N4_r40`; `plots/latency_vs_load.png` | 1,658 / 187 us |
-| Throughput vs N | `tp_{central,gossip}_N{1,2,4}_r*` | column `thr/s`; `plots/throughput_vs_n.png` | |
+| Throughput vs N | `tp_{central,gossip}_N{1,2,4}_r*` | column `thr/s`; `plots/throughput_vs_n.png` | every rate up to 160k req/s reached its target; ceiling not reached |
 | Central server crash | `fault_crash_central` | column `falseR/s`; `plots/fault_crash_central.png` | 6,795 false rejects/s |
 | Gateway crash with client failover | `fault_crash_gw` | columns `errors/s` and `over`; `plots/fault_crash_gw.png` | 0 errors, 9.8 |
 | 2+2 partition and convergence after heal | `fault_partition` | column `conv_ms`; `plots/fault_partition.png` | 63 ms |
@@ -386,7 +408,7 @@ done
 
 1. The progress line `[k/N] <name> rep<r> ... FAILED (see results/logs/<name>_rep<r>.log)` names the log; the per-process output is in `results/<name>/rep<r>/` (`gw<i>.out`, `central_srv.out`, `loadgen.out`).
 2. A single run lasts its duration plus about 20-30 s. If nothing has printed for much longer, press `Ctrl-C` (the script kills what it started), then run the leftover-process loop above.
-3. Common causes: a gateway machine went down or is overloaded (`uptime` on it; replace it in `hosts.txt` and redo step 4c), SSH asks for something (rerun step 4d), or a port is taken (above).
+3. Common causes: a gateway machine went down or is overloaded (`uptime` on it; replace it in `hosts.txt` and redo step 5a), SSH asks for something (rerun step 5b), or a port is taken (above).
 4. Run `bash scripts/preflight.sh`, then rerun the same `reproduce.sh` command: finished runs are skipped and the unfinished one starts over.
 
 **SSH errors in preflight:**

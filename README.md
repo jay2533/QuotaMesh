@@ -160,7 +160,7 @@ Each run writes to `results/<name>/rep<k>/`: the config, events, loadgen and gat
 
 ```bash
 bash scripts/preflight.sh            # PASS/FAIL per check: SSH, shared folder, build, tests, ports, leftovers, disk
-bash scripts/reproduce.sh quick      # make + tests + preflight + whole matrix (1 rep, 10 s) + analysis, ~20-30 min -> results_quick/
+bash scripts/reproduce.sh quick      # make + tests + preflight + whole matrix (1 rep, 10 s) + analysis, about 15-30 minutes (14 min on the report's machines) -> results_quick/
 bash scripts/reproduce.sh full       # same with 3 reps of 60 s, the report's setup, ~3.5 h -> results/
 ```
 
