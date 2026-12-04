@@ -3,3 +3,5 @@
 * text=auto eol=lf
 *.png binary
 CLAUDE.md export-ignore
+rehearsal_plots/ export-ignore
+deploy.ps1 export-ignore
